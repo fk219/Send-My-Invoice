@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { Pool } from "pg";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const connectionString = process.env.DATABASE_URL;
+const connectionString = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!connectionString) {
   console.error("DATABASE_URL is required.");
   process.exit(1);

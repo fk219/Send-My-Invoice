@@ -71,6 +71,9 @@ API backed by Postgres. Each account has its own profile, clients and invoices.
 
 ## Known technical notes
 
-- The Vite build is served by the Node process in production.
+- Vercel serves the Vite build from `dist` and routes `/api/*` to the Express
+  function in `api/[...path].mjs`.
+- The Express app uses the pooled Neon connection; schema changes use the
+  direct connection through `npm run db:init`.
 - The browser PDF pipeline (`html2pdf.js`) is unchanged.
 - The optional AI key stays in the browser; it is not stored on the server.

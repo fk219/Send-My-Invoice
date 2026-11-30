@@ -1,29 +1,29 @@
 # Clarity Invoice — SaaS
 
 Clarity is a multi-user invoice workspace for freelancers and small businesses.
-Every account has its own private clients, invoices and business profile backed
-by Postgres.
+Every account has private clients, invoices and a business profile backed by
+Postgres.
 
-## Architecture
+The production stack is deliberately small:
 
-- **Frontend:** Vite + React 19 (existing Clarity UI), served by the Node app.
-- **API:** Express 5, cookie sessions, bcrypt password hashing, same-origin
-  mutation checks, rate-limited auth.
-- **Database:** PostgreSQL. The schema is in `server/schema.sql`; every business
-  query is scoped by the authenticated user.
-- **PDF:** generated in the browser from the invoice preview, as before.
-- **AI copy/branding:** optional and still uses a key the user enters in
-  Settings; it is not sent to the server.
+- **Frontend:** Vite + React 19, served by Vercel.
+- **API:** Express 5 in one Vercel Node function (`api/[...path].mjs`).
+- **Database:** Neon Postgres through the pooled connection string.
+- **Auth:** email/password, bcrypt, HttpOnly cookie sessions.
+- **PDF:** generated in the browser from the invoice preview.
+
+No separate API host, container, or ORM. One repository, one Vercel project, one
+Neon database.
 
 ## Local development
 
-Prerequisites: Node.js 22+ and a PostgreSQL database (local, Docker, Neon,
-Render, or Supabase).
+Prerequisites: Node.js 22+ and a Neon database (or any Postgres database).
 
 ```bash
 npm install
 cp .env.example .env
-# edit DATABASE_URL
+# put the pooled Neon URL in DATABASE_URL
+# put the direct Neon URL in DATABASE_URL_UNPOOLED
 npm run db:init
 npm run dev:all
 ```
@@ -43,37 +43,44 @@ npm run dev          # Vite UI
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | yes | Postgres connection string |
-| `APP_URL` | yes | Public origin (cookies, same-origin checks) |
-| `PORT` | no | API/SSR port, default `8787` |
-| `NODE_ENV` | production | `production` sets secure cookies |
-| `VITE_API_PROXY` | no | Vite dev proxy target |
+| `DATABASE_URL` | yes | Pooled Neon connection used by the app |
+| `DATABASE_URL_UNPOOLED` | for schema changes | Direct Neon connection for `db:init` |
+| `APP_URL` | yes | Public origin used for cookies and same-origin checks |
+| `PORT` | no | Local API port, default `8787` |
+| `NODE_ENV` | no | `production` enables secure cookies on HTTPS |
 
-## Production
+On Vercel, set `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `APP_URL` in
+**Project → Settings → Environment Variables**. `APP_URL` must be the exact
+public origin, for example `https://clarity-invoice.vercel.app`.
 
-### Docker Compose
+## Neon setup
+
+1. Create a Neon project.
+2. Copy the **pooled** connection string into `DATABASE_URL`.
+3. Copy the **direct** connection string into `DATABASE_URL_UNPOOLED`.
+4. Run `npm run db:init` from your machine once.
+
+The schema is in `server/schema.sql`. Every business table is scoped by
+`user_id`; the API always filters by the authenticated session user.
+
+## Deploy to Vercel
+
+1. Push this repository to GitHub.
+2. Import it in Vercel as a Vite project.
+3. Add the three environment variables above.
+4. Deploy.
+
+Vercel builds the SPA into `dist` and deploys `api/[...path].mjs` as the API.
+The Express app keeps using the pooled Neon connection across warm invocations.
+
+To deploy from the CLI:
 
 ```bash
-docker compose up --build
+vercel --prod
 ```
 
-Open `http://localhost:8787`. Postgres data lives in the `clarity-db` volume.
-
-### Render
-
-`render.yaml` provisions a web service and a managed Postgres database. Set
-`APP_URL` to the public Render URL after the first deploy, then redeploy.
-
-### Any Node host
-
-```bash
-npm ci
-npm run build
-npm run db:init
-APP_URL=https://invoices.example.com NODE_ENV=production node server/index.mjs
-```
-
-The server serves the built SPA and the API from one origin.
+After the first deployment, set `APP_URL` to the final production URL and
+redeploy so session cookies use the correct origin.
 
 ## What is included
 
@@ -96,6 +103,8 @@ The server serves the built SPA and the API from one origin.
   provider before opening self-serve signups to unknown users.
 - **No public invoice portal.** Invoices are private to the account.
 - **No team workspaces yet.** One account owns its data.
+- **In-memory rate limiting.** Vercel function instances do not share memory.
+  Use a shared store (for example Upstash) before high-traffic public launch.
 
 ## Security notes
 
@@ -103,7 +112,7 @@ The server serves the built SPA and the API from one origin.
 - Session tokens are random, stored only as SHA-256 hashes, HttpOnly,
   SameSite=Lax, Secure when `APP_URL` is HTTPS.
 - State-changing API calls check the request origin.
-- Auth endpoints are rate-limited.
+- Auth endpoints are rate-limited per function instance.
 - Helmet is enabled; CSP is intentionally disabled for the current inline-style
   UI and should be tightened before a public launch.
 - Never commit `.env` or real database URLs.
