@@ -251,6 +251,15 @@ export default function AuthScreen({
         <p className="mt-6 text-center text-[11px] text-slate-600">
           Secure cloud workspace · invoices remain private to your account
         </p>
+        <p className="mt-2 text-center text-[11px] text-slate-600">
+          <a href="/terms" className="transition-colors hover:text-slate-300">
+            Terms
+          </a>
+          <span className="mx-2 text-slate-700">/</span>
+          <a href="/privacy" className="transition-colors hover:text-slate-300">
+            Privacy
+          </a>
+        </p>
       </div>
     </div>
   );

@@ -243,6 +243,8 @@ export default function LandingPage({ onSignIn, onStart }: LandingPageProps) {
         </div>
         <p>A quieter way to get paid.</p>
         <div className="clarity-footer-actions">
+          <a href="/terms">Terms</a>
+          <a href="/privacy">Privacy</a>
           <button type="button" onClick={onSignIn}>
             Sign in
           </button>

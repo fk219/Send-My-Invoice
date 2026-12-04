@@ -776,7 +776,8 @@
   gap: 18px;
 }
 
-.clarity-footer-actions button {
+.clarity-footer-actions button,
+.clarity-footer-actions a {
   border: 0;
   background: transparent;
   padding: 0;
@@ -789,7 +790,8 @@
   text-underline-offset: 4px;
 }
 
-.clarity-footer-actions button:hover {
+.clarity-footer-actions button:hover,
+.clarity-footer-actions a:hover {
   color: var(--cs-cobalt);
   text-decoration-color: currentColor;
 }
