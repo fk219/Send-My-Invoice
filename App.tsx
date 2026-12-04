@@ -17,6 +17,7 @@ import Settings from './components/Settings';
 import Guide from './components/Guide';
 import ThemeToggle from './components/ThemeToggle';
 import AuthScreen from './components/AuthScreen';
+import LandingPage from './components/landing/LandingPage';
 import { Invoice, Client, Profile } from './types';
 import { defaultProfile } from './constants';
 import { api, type AuthUser } from './services/api';
@@ -27,6 +28,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<View>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'signup' | null>(null);
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -90,6 +92,7 @@ export default function App() {
     try {
       setError(null);
       await loadWorkspace(nextUser);
+      setAuthMode(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load your workspace.');
     }
@@ -98,6 +101,7 @@ export default function App() {
   const resetWorkspace = () => {
     skipProfileSave.current = true;
     setUser(null);
+    setAuthMode(null);
     setProfile(defaultProfile);
     setClients([]);
     setInvoices([]);
@@ -241,7 +245,21 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+    if (!authMode) {
+      return (
+        <LandingPage
+          onSignIn={() => setAuthMode('login')}
+          onStart={() => setAuthMode('signup')}
+        />
+      );
+    }
+    return (
+      <AuthScreen
+        initialMode={authMode}
+        onBack={() => setAuthMode(null)}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
   }
 
   return (

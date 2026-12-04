@@ -4,8 +4,16 @@ import { api, type AuthUser } from '../services/api';
 
 type Mode = 'login' | 'signup';
 
-export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: AuthUser) => void }) {
-  const [mode, setMode] = useState<Mode>('login');
+export default function AuthScreen({
+  onAuthenticated,
+  initialMode = 'login',
+  onBack,
+}: {
+  onAuthenticated: (user: AuthUser) => void;
+  initialMode?: Mode;
+  onBack?: () => void;
+}) {
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,6 +43,15 @@ export default function AuthScreen({ onAuthenticated }: { onAuthenticated: (user
       <div className="fixed inset-0 bg-[radial-gradient(circle_at_bottom_left,_var(--tw-gradient-stops))] from-blue-900/10 via-slate-950/0 to-slate-950/0 pointer-events-none" />
 
       <div className="relative z-10 w-full max-w-md">
+        {onBack ? (
+          <button
+            type="button"
+            onClick={onBack}
+            className="mb-6 inline-flex items-center gap-2 text-xs font-medium text-slate-400 transition-colors hover:text-white"
+          >
+            <span aria-hidden="true">←</span> Back to Clarity
+          </button>
+        ) : null}
         <div className="flex items-center gap-3 mb-8">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-lime-400 to-lime-600 flex items-center justify-center text-slate-950 font-bold shadow-[0_0_20px_rgba(132,204,22,0.4)]">
             C
