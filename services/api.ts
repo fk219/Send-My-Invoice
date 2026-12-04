@@ -1,6 +1,6 @@
 import type { Client, Invoice, Profile } from '../types';
 
-export type AuthUser = { id: string; email: string; name: string };
+export type AuthUser = { id: string; email: string; name: string; emailVerified?: boolean };
 
 export type Bootstrap = {
   user: AuthUser;
@@ -49,6 +49,25 @@ export const api = {
       body: JSON.stringify(input),
     }),
   logout: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST' }),
+  forgotPassword: (input: { email: string }) =>
+    request<{ ok: true; message: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  resetPassword: (input: { token: string; password: string }) =>
+    request<{ ok: true }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  verifyEmail: (input: { token: string }) =>
+    request<{ ok: true }>('/api/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  resendVerification: () =>
+    request<{ ok: true; sent?: boolean; alreadyVerified?: boolean }>('/api/auth/verify-email/resend', {
+      method: 'POST',
+    }),
   bootstrap: () => request<Bootstrap>('/api/bootstrap'),
   saveProfile: (profile: Profile) =>
     request<{ profile: Profile }>('/api/profile', {

@@ -7,9 +7,49 @@ create table if not exists users (
   email text not null unique,
   password_hash text not null,
   name text not null default '',
+  email_verified_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- The verification column arrived after the first accounts. Add it and mark
+-- only the accounts that predate it as verified, exactly once.
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'users' and column_name = 'email_verified_at'
+  ) then
+    alter table users add column email_verified_at timestamptz;
+    update users set email_verified_at = now() where email_verified_at is null;
+  end if;
+end $$;
+
+alter table users alter column email_verified_at drop default;
+alter table users alter column email_verified_at drop not null;
+
+create table if not exists auth_tokens (
+  id uuid primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  kind text not null check (kind in ('verify_email', 'reset_password')),
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists auth_tokens_user_idx on auth_tokens(user_id, kind);
+create index if not exists auth_tokens_expiry_idx on auth_tokens(expires_at);
+
+-- Fixed-window counters shared by every serverless instance. Keys include the
+-- window start and a hash of the caller identity, so rows expire by key age.
+create table if not exists rate_limits (
+  key text primary key,
+  window_start timestamptz not null,
+  hits integer not null default 0
+);
+
+create index if not exists rate_limits_window_idx on rate_limits(window_start);
 
 create table if not exists sessions (
   id uuid primary key,

@@ -12,11 +12,13 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
 import bcrypt from "bcryptjs";
 import { Pool } from "pg";
 import { z } from "zod";
 import { attachDatabasePool } from "@vercel/functions";
+import { sendPasswordResetEmail, sendVerificationEmail } from "./email.mjs";
+import { dbRateLimit } from "./rate-limit.mjs";
+import { summarizeInvoice } from "./invoice-total.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -48,12 +50,32 @@ app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+        fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+        imgSrc: ["'self'", "data:", "blob:", "https:"],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+        ...(IS_PROD ? { upgradeInsecureRequests: [] } : { upgradeInsecureRequests: null }),
+      },
+    },
     crossOriginEmbedderPolicy: false,
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+    hsts: IS_PROD ? { maxAge: 31_536_000, includeSubDomains: true, preload: true } : false,
   }),
 );
 app.use(express.json({ limit: "6mb" }));
 app.use(cookieParser());
+app.use("/api", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
@@ -72,37 +94,6 @@ function randomToken() {
 
 function isoDate(value) {
   return new Date(value).toISOString().slice(0, 10);
-}
-
-function roundMoney(value) {
-  return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-}
-
-/** Server-side invoice totals. Mirrors services/invoiceMath.ts. */
-function summarizeInvoice(invoice) {
-  const items = Array.isArray(invoice.items) ? invoice.items : [];
-  const subtotal = items.reduce(
-    (sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0),
-    0,
-  );
-  const taxableSubtotal = items.reduce((sum, item) => {
-    const taxable = item.taxable !== false;
-    return sum + (taxable ? Number(item.quantity || 0) * Number(item.unitPrice || 0) : 0);
-  }, 0);
-  const discountAmount =
-    invoice.discountType === "percent"
-      ? subtotal * (Number(invoice.discountValue || 0) / 100)
-      : Number(invoice.discountValue || 0);
-  const discountRatio = subtotal > 0 ? discountAmount / subtotal : 0;
-  const taxableAfterDiscount = taxableSubtotal * (1 - discountRatio);
-  const taxAmount =
-    invoice.taxType === "percent"
-      ? taxableAfterDiscount * (Number(invoice.taxValue || 0) / 100)
-      : Number(invoice.taxValue || 0);
-  const shipping = Number(invoice.shipping || 0);
-  const total = roundMoney(subtotal - discountAmount + taxAmount + shipping);
-  const amountPaid = Number(invoice.amountPaid || 0);
-  return { total, balance: roundMoney(total - amountPaid) };
 }
 
 function error(status, message) {
@@ -156,7 +147,7 @@ async function currentUser(req) {
   const raw = req.cookies?.[COOKIE];
   if (!raw || typeof raw !== "string") return null;
   const { rows } = await pool.query(
-    `select u.id, u.email, u.name, s.id as session_id
+    `select u.id, u.email, u.name, u.email_verified_at, s.id as session_id
      from sessions s
      join users u on u.id = s.user_id
      where s.token_hash = $1 and s.expires_at > now()
@@ -164,6 +155,15 @@ async function currentUser(req) {
     [hashToken(raw)],
   );
   return rows[0] ?? null;
+}
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    emailVerified: Boolean(user.email_verified_at),
+  };
 }
 
 const requireAuth = asyncRoute(async (req, res, next) => {
@@ -261,11 +261,83 @@ function defaultProfile(user) {
 /* Auth                                                               */
 /* ------------------------------------------------------------------ */
 
-const authLimiter = rateLimit({
+const authLimiter = dbRateLimit(pool, {
+  prefix: "signup",
+  limit: 10,
   windowMs: 15 * 60 * 1000,
+  message: "Too many accounts from this connection. Try again later.",
+});
+
+const loginLimiter = dbRateLimit(pool, {
+  prefix: "login",
   limit: 40,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
+  windowMs: 15 * 60 * 1000,
+  message: "Too many sign-in attempts. Try again in a few minutes.",
+});
+
+const forgotLimiter = dbRateLimit(pool, {
+  prefix: "forgot-password",
+  limit: 6,
+  windowMs: 15 * 60 * 1000,
+  message: "Too many reset requests. Try again later.",
+});
+
+const resetLimiter = dbRateLimit(pool, {
+  prefix: "reset-password",
+  limit: 12,
+  windowMs: 15 * 60 * 1000,
+});
+
+const verifyLimiter = dbRateLimit(pool, {
+  prefix: "verify-email",
+  limit: 30,
+  windowMs: 15 * 60 * 1000,
+});
+
+const resendLimiter = dbRateLimit(pool, {
+  prefix: "resend-verification",
+  limit: 5,
+  windowMs: 60 * 60 * 1000,
+  message: "That address has asked for several emails. Try again in an hour.",
+});
+
+const TOKEN_MINUTES = { verify_email: 24 * 60, reset_password: 60 };
+
+async function issueAuthToken(userId, kind) {
+  const raw = randomToken();
+  await pool.query(
+    "update auth_tokens set used_at = now() where user_id = $1 and kind = $2 and used_at is null",
+    [userId, kind],
+  );
+  await pool.query(
+    `insert into auth_tokens (id, user_id, kind, token_hash, expires_at)
+     values ($1,$2,$3,$4, now() + make_interval(mins => $5))`,
+    [crypto.randomUUID(), userId, kind, hashToken(raw), TOKEN_MINUTES[kind]],
+  );
+  return raw;
+}
+
+async function consumeAuthToken(raw, kind) {
+  if (!raw || typeof raw !== "string") {
+    throw error(400, "This link is invalid or has expired.");
+  }
+  const { rows } = await pool.query(
+    `update auth_tokens set used_at = now()
+     where token_hash = $1 and kind = $2 and used_at is null and expires_at > now()
+     returning user_id`,
+    [hashToken(raw), kind],
+  );
+  if (!rows[0]) throw error(400, "This link is invalid or has expired.");
+  return rows[0].user_id;
+}
+
+const TokenInput = z.object({ token: z.string().min(10).max(500) });
+const ForgotInput = z.object({
+  email: z.string().trim().toLowerCase().email("Enter a valid email.").max(200),
+});
+const ResetInput = z.object({
+  token: z.string().min(10).max(500),
+  password: z.string().min(10, "Use at least 10 characters.").max(200),
 });
 
 app.get(
@@ -273,7 +345,7 @@ app.get(
   asyncRoute(async (req, res) => {
     const user = await currentUser(req);
     if (!user) return res.status(401).json({ error: "Not signed in." });
-    res.json({ user: { id: user.id, email: user.email, name: user.name } });
+    res.json({ user: publicUser(user) });
   }),
 );
 
@@ -293,7 +365,7 @@ app.post(
     try {
       await client.query("begin");
       await client.query(
-        "insert into users (id, email, password_hash, name) values ($1,$2,$3,$4)",
+        "insert into users (id, email, password_hash, name, email_verified_at) values ($1,$2,$3,$4,null)",
         [user.id, user.email, passwordHash, user.name],
       );
       const profile = defaultProfile(user);
@@ -310,19 +382,25 @@ app.post(
       client.release();
     }
 
+    const token = await issueAuthToken(user.id, "verify_email");
+    const delivery = await sendVerificationEmail(user.email, user.name, token);
+
     await createSession(req, res, user.id);
-    res.status(201).json({ user });
+    res.status(201).json({
+      user: { ...user, emailVerified: false },
+      verificationSent: Boolean(delivery.delivered),
+    });
   }),
 );
 
 app.post(
   "/api/auth/login",
-  authLimiter,
+  loginLimiter,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const input = parse(Login, req.body);
     const { rows } = await pool.query(
-      "select id, email, name, password_hash from users where email = $1 limit 1",
+      "select id, email, name, password_hash, email_verified_at from users where email = $1 limit 1",
       [input.email],
     );
     const user = rows[0];
@@ -331,7 +409,7 @@ app.post(
     }
     await pool.query("delete from sessions where expires_at < now()");
     await createSession(req, res, user.id);
-    res.json({ user: { id: user.id, email: user.email, name: user.name } });
+    res.json({ user: publicUser(user) });
   }),
 );
 
@@ -342,6 +420,73 @@ app.post(
     const raw = req.cookies?.[COOKIE];
     if (raw) await pool.query("delete from sessions where token_hash = $1", [hashToken(raw)]);
     res.clearCookie(COOKIE, { path: "/" });
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  "/api/auth/verify-email",
+  verifyLimiter,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const input = parse(TokenInput, req.body);
+    const userId = await consumeAuthToken(input.token, "verify_email");
+    await pool.query(
+      "update users set email_verified_at = coalesce(email_verified_at, now()), updated_at = now() where id = $1",
+      [userId],
+    );
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  "/api/auth/verify-email/resend",
+  requireAuth,
+  resendLimiter,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    if (req.user.email_verified_at) return res.json({ ok: true, alreadyVerified: true });
+    const token = await issueAuthToken(req.user.id, "verify_email");
+    const delivery = await sendVerificationEmail(req.user.email, req.user.name, token);
+    res.json({ ok: true, sent: Boolean(delivery.delivered) });
+  }),
+);
+
+app.post(
+  "/api/auth/forgot-password",
+  forgotLimiter,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const input = parse(ForgotInput, req.body);
+    // Always answer the same way so this route cannot be used to discover
+    // which addresses have an account.
+    const { rows } = await pool.query("select id, email, name from users where email = $1", [
+      input.email,
+    ]);
+    if (rows[0]) {
+      const token = await issueAuthToken(rows[0].id, "reset_password");
+      await sendPasswordResetEmail(rows[0].email, rows[0].name, token);
+    }
+    res.json({ ok: true, message: "If that email has an account, a reset link is on its way." });
+  }),
+);
+
+app.post(
+  "/api/auth/reset-password",
+  resetLimiter,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const input = parse(ResetInput, req.body);
+    const userId = await consumeAuthToken(input.token, "reset_password");
+    const passwordHash = await bcrypt.hash(input.password, 12);
+    await pool.query(
+      `update users
+       set password_hash = $2, email_verified_at = coalesce(email_verified_at, now()), updated_at = now()
+       where id = $1`,
+      [userId, passwordHash],
+    );
+    // A reset revokes every existing session, including any attacker's.
+    await pool.query("delete from sessions where user_id = $1", [userId]);
     res.json({ ok: true });
   }),
 );
@@ -604,7 +749,13 @@ app.get(
   "/api/health",
   asyncRoute(async (_req, res) => {
     await pool.query("select 1");
-    res.json({ ok: true, database: "up" });
+    res.json({
+      ok: true,
+      service: "clarity-invoice",
+      database: "up",
+      version: (process.env.VERCEL_GIT_COMMIT_SHA || "dev").slice(0, 7),
+      time: new Date().toISOString(),
+    });
   }),
 );
 
@@ -612,9 +763,19 @@ app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
 
 const dist = path.join(ROOT, "dist");
 if (fs.existsSync(dist)) {
-  app.use(express.static(dist, { index: false, maxAge: IS_PROD ? "1h" : 0 }));
+  app.use(
+    express.static(dist, {
+      index: false,
+      maxAge: IS_PROD ? "1y" : 0,
+      immutable: IS_PROD,
+      setHeaders(res, filePath) {
+        if (filePath.endsWith("index.html")) res.setHeader("Cache-Control", "no-store");
+      },
+    }),
+  );
   app.use((req, res, next) => {
     if (req.method !== "GET" || req.path.startsWith("/api/")) return next();
+    res.setHeader("Cache-Control", "no-store");
     res.sendFile(path.join(dist, "index.html"));
   });
 }

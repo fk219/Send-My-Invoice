@@ -17,6 +17,7 @@ import Settings from './components/Settings';
 import Guide from './components/Guide';
 import ThemeToggle from './components/ThemeToggle';
 import AuthScreen from './components/AuthScreen';
+import { ResetPasswordScreen, VerifyEmailScreen } from './components/AuthFlow';
 import LandingPage from './components/landing/LandingPage';
 import { Invoice, Client, Profile } from './types';
 import { defaultProfile } from './constants';
@@ -24,11 +25,24 @@ import { api, type AuthUser } from './services/api';
 
 type View = 'dashboard' | 'invoices' | 'clients' | 'settings' | 'guide';
 
+function readAuthLink():
+  | { kind: 'reset'; token: string }
+  | { kind: 'verify'; token: string }
+  | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  const token = new URLSearchParams(window.location.search).get('token') || '';
+  if (path === '/reset-password') return { kind: 'reset', token };
+  if (path === '/verify-email') return { kind: 'verify', token };
+  return null;
+}
+
 export default function App() {
   const [currentView, setCurrentView] = useState<View>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authMode, setAuthMode] = useState<'login' | 'signup' | null>(null);
+  const [authLink, setAuthLink] = useState(readAuthLink);
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -106,6 +120,19 @@ export default function App() {
     setClients([]);
     setInvoices([]);
     setCurrentView('dashboard');
+  };
+
+  const closeAuthLink = (kind: 'reset' | 'verify') => {
+    window.history.replaceState({}, '', '/');
+    setAuthLink(null);
+    if (kind === 'reset') {
+      resetWorkspace();
+      setAuthMode('login');
+    } else if (!user) {
+      setAuthMode('login');
+    } else {
+      setUser({ ...user, emailVerified: true });
+    }
   };
 
   const logout = async () => {
@@ -233,6 +260,14 @@ export default function App() {
     }
   };
 
+  if (authLink?.kind === 'reset') {
+    return <ResetPasswordScreen token={authLink.token} onDone={() => closeAuthLink('reset')} />;
+  }
+
+  if (authLink?.kind === 'verify') {
+    return <VerifyEmailScreen token={authLink.token} onDone={() => closeAuthLink('verify')} />;
+  }
+
   if (booting) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">
@@ -346,11 +381,55 @@ export default function App() {
       </aside>
 
       <main className="flex-1 overflow-y-auto relative z-10 scrollbar-thin scrollbar-thumb-slate-800 scrollbar-track-transparent">
+        {user.emailVerified === false && <VerifyEmailBanner email={user.email} />}
         {renderContent()}
       </main>
     </div>
   );
 }
+
+const VerifyEmailBanner = ({ email }: { email: string }) => {
+  const [status, setStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
+  const [message, setMessage] = useState('');
+
+  async function resend() {
+    setStatus('sending');
+    setMessage('');
+    try {
+      const result = await api.resendVerification();
+      setStatus('sent');
+      setMessage(result.sent === false ? 'The mail service is not configured yet.' : 'A fresh link is on its way.');
+    } catch (err) {
+      setStatus('error');
+      setMessage(err instanceof Error ? err.message : 'Could not send the email.');
+    }
+  }
+
+  return (
+    <div className="mx-4 mt-4 flex flex-col gap-3 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 sm:mx-6 sm:flex-row sm:items-center sm:justify-between lg:mx-8">
+      <div>
+        <p className="text-sm font-medium text-amber-200">Confirm your email address.</p>
+        <p className="mt-1 text-xs leading-relaxed text-amber-200/60">
+          We sent a link to <span className="font-mono">{email}</span>. It keeps password reset and invoice
+          delivery reliable.
+          {message && (
+            <span role="status" aria-live="polite" className="ml-1 text-amber-100">
+              {message}
+            </span>
+          )}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={() => void resend()}
+        disabled={status === 'sending' || status === 'sent'}
+        className="flex-shrink-0 rounded-lg border border-amber-300/30 px-3 py-2 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-300/10 disabled:opacity-50"
+      >
+        {status === 'sending' ? 'Sending…' : status === 'sent' ? 'Link sent' : 'Resend link'}
+      </button>
+    </div>
+  );
+};
 
 const NavItem = ({ active, onClick, icon, label, collapsed }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; collapsed: boolean }) => (
   <button
