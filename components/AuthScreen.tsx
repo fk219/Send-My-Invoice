@@ -9,12 +9,16 @@ export default function AuthScreen({
   initialMode = 'login',
   initialEmail = '',
   banner,
+  headingOverride,
+  subcopyOverride,
   onBack,
 }: {
   onAuthenticated: (user: AuthUser) => void;
   initialMode?: Mode;
   initialEmail?: string;
   banner?: React.ReactNode;
+  headingOverride?: string;
+  subcopyOverride?: string;
   onBack?: () => void;
 }) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -49,13 +53,21 @@ export default function AuthScreen({
   }
 
   const heading =
-    mode === 'login' ? 'Welcome back.' : mode === 'signup' ? 'Create your workspace.' : 'Reset your password.';
+    mode === 'signup' && headingOverride
+      ? headingOverride
+      : mode === 'login'
+        ? 'Welcome back.'
+        : mode === 'signup'
+          ? 'Create your workspace.'
+          : 'Reset your password.';
   const subcopy =
-    mode === 'login'
-      ? 'Sign in to your invoices, clients and settings.'
-      : mode === 'signup'
-        ? 'Your clients and invoices stay private to your account.'
-        : 'Enter the email on your account and we will send a one-time link.';
+    mode === 'signup' && subcopyOverride
+      ? subcopyOverride
+      : mode === 'login'
+        ? 'Sign in to your invoices, clients and settings.'
+        : mode === 'signup'
+          ? 'Your clients and invoices stay private to your account.'
+          : 'Enter the email on your account and we will send a one-time link.';
 
   return (
     <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6 relative overflow-hidden">

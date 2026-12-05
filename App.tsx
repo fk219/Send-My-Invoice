@@ -428,6 +428,8 @@ export default function App() {
         <AuthScreen
           initialMode="signup"
           initialEmail={inviteInfo.email}
+          headingOverride="Join the workspace."
+          subcopyOverride="Create your account with the invited email. The owner keeps control of branding and billing."
           banner={
             <div className="rounded-xl border border-lime-400/25 bg-lime-400/10 px-4 py-3 text-sm">
               <p className="font-medium text-lime-200">Join {inviteInfo.workspaceName}</p>
