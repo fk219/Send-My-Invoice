@@ -126,7 +126,7 @@ function error(status, message) {
 }
 
 async function syncReminderStatus(reminder) {
-  const apiKey = process.env.RESEND_API_KEY;
+  const apiKey = process.env.RESEND_READ_API_KEY;
   if (!apiKey) return { skipped: true, status: reminder.last_event || null };
 
   try {
@@ -1636,7 +1636,7 @@ app.post(
     if (!rows[0]) return res.json({ status: null });
 
     const result = await syncReminderStatus(rows[0]);
-    if (result.skipped) throw error(503, "Email is not configured on this deployment.");
+    if (result.skipped) return res.json({ status: rows[0].last_event || null });
     if (!result.ok) throw error(502, "Could not reach the email provider. Try again.");
     res.json({ status: result.status });
   }),
@@ -1910,7 +1910,7 @@ app.get(
     if (secret && req.get("authorization") !== `Bearer ${secret}`) {
       throw error(401, "Unauthorized.");
     }
-    const apiKey = process.env.RESEND_API_KEY;
+    const apiKey = process.env.RESEND_READ_API_KEY;
     if (!apiKey) {
       return res.json({ ok: true, skipped: true, checked: 0, updated: 0, failed: 0 });
     }
