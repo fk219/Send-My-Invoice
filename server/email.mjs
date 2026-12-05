@@ -6,7 +6,7 @@ import { summarizeInvoice } from "./invoice-total.mjs";
  * Uses the Resend HTTP API directly so the serverless bundle stays small and
  * one missing email provider can never take down signup or password reset.
  */
-const RESEND_ENDPOINT = "https://api.resend.com/emails";
+const RESEND_ENDPOINT = process.env.RESEND_ENDPOINT || "https://api.resend.com/emails";
 const FROM = process.env.EMAIL_FROM || "Clarity <no-reply@fkodelabs.com>";
 const APP_URL = (process.env.APP_URL || "http://localhost:8787").replace(/\/+$/, "");
 
@@ -89,7 +89,8 @@ async function sendEmail({ to, subject, html, text }) {
       console.error("[email failed]", response.status, detail.slice(0, 400));
       return { skipped: false, delivered: false };
     }
-    return { skipped: false, delivered: true };
+    const payload = await response.json().catch(() => ({}));
+    return { skipped: false, delivered: true, id: payload?.id || null };
   } catch (error) {
     console.error("[email failed]", error?.message || error);
     return { skipped: false, delivered: false };
@@ -148,19 +149,29 @@ export async function sendInvoiceReminderEmail(to, clientName, details) {
   const balance = money(totals.balance, details.currency);
   const link = details.url;
   const business = details.businessName || "your invoice";
+  const offsetDays = Number(details.offsetDays) || 0;
+  const dueLine =
+    offsetDays < 0
+      ? `is due on ${escapeHtml(details.dueDate)}`
+      : offsetDays === 0
+        ? `is due today, ${escapeHtml(details.dueDate)}`
+        : `was due on ${escapeHtml(details.dueDate)}`;
   return sendEmail({
     to,
-    subject: `Reminder: invoice ${details.number} from ${business}`,
+    subject:
+      offsetDays < 0
+        ? `Upcoming: invoice ${details.number} from ${business}`
+        : `Reminder: invoice ${details.number} from ${business}`,
     html: shell({
-      heading: "A friendly reminder.",
+      heading: offsetDays < 0 ? "A heads-up before it is due." : "A friendly reminder.",
       body: `<p style="margin:0">Hi ${escapeHtml(clientName || "there")},</p>
-        <p style="margin:14px 0 0">Invoice <strong>${escapeHtml(details.number)}</strong> for ${escapeHtml(total)} was due on ${escapeHtml(details.dueDate)}. The balance now is <strong>${escapeHtml(balance)}</strong>.</p>
+        <p style="margin:14px 0 0">Invoice <strong>${escapeHtml(details.number)}</strong> for ${escapeHtml(total)} ${dueLine}. The balance now is <strong>${escapeHtml(balance)}</strong>.</p>
         <p style="margin:14px 0 0">You can view, print or save the invoice from the link below.</p>
         <p style="margin:14px 0 0">If payment is already on its way, thank you — please ignore this note.</p>`,
       action: { href: link, label: "View the invoice" },
       note: `A reminder from ${business}.`,
     }),
-    text: `Hi ${clientName || "there"},\n\nInvoice ${details.number} for ${total} was due on ${details.dueDate}. Balance: ${balance}.\n\nView the invoice:\n${link}\n\nIf payment is already on its way, thank you — please ignore this note.\n\n${business}`,
+    text: `Hi ${clientName || "there"},\n\nInvoice ${details.number} for ${total} ${offsetDays < 0 ? `is due on ${details.dueDate}` : offsetDays === 0 ? `is due today, ${details.dueDate}` : `was due on ${details.dueDate}`}. Balance: ${balance}.\n\nView the invoice:\n${link}\n\nIf payment is already on its way, thank you — please ignore this note.\n\n${business}`,
   });
 }
 

@@ -15,6 +15,8 @@ export interface Profile {
   invoiceFormat: string; // e.g., 'INV-{YYYY}-{NNNN}'
   fontFamily?: 'sans' | 'serif' | 'mono';
   website?: string;
+  autoReminders?: boolean;
+  reminderOffsets?: number[];
 }
 
 export interface Client {
@@ -103,6 +105,7 @@ export interface Invoice {
   // Reminder history (populated by the API, not stored in the invoice JSON)
   lastRemindedAt?: string | null;
   reminderCount?: number;
+  reminderStatus?: string | null;
 
   // Recurring schedule (populated by the API)
   recurrence?: InvoiceRecurrence | null;

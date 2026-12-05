@@ -176,7 +176,14 @@ export const api = {
       sentTo: string;
       remindedAt: string;
       reminderCount: number;
+      reminderStatus?: string;
+      resendId?: string | null;
     }>(`/api/invoices/${encodeURIComponent(id)}/remind`, { method: 'POST' }),
+  refreshReminderStatus: (id: string) =>
+    request<{ status: string | null }>(
+      `/api/invoices/${encodeURIComponent(id)}/reminder-status`,
+      { method: 'POST' },
+    ),
   saveRecurrence: (id: string, input: { frequency: RecurrenceFrequency; startDate: string }) =>
     request<{ recurrence: InvoiceRecurrence }>(
       `/api/invoices/${encodeURIComponent(id)}/recurrence`,

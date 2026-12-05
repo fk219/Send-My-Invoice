@@ -3,8 +3,16 @@ import { Client, Invoice, InvoiceRecurrence, Profile, RecurrenceFrequency } from
 import { formatMoney, summarizeInvoice } from '../services/invoiceMath';
 import { effectiveStatus, invoiceEmailHref } from '../services/invoiceDelivery';
 import { api } from '../services/api';
-import { Plus, ArrowUpRight, DollarSign, Clock, Repeat2, X } from 'lucide-react';
+import { Plus, ArrowUpRight, DollarSign, Clock, Repeat2, X, MailCheck } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+
+function reminderStatusLabel(status?: string | null) {
+  if (!status) return 'sent';
+  const key = status.replace(/^email\./, '');
+  if (key === 'delivery_delayed') return 'delayed';
+  if (key === 'complained') return 'marked spam';
+  return key;
+}
 
 interface DashboardProps {
   invoices: Invoice[];
@@ -185,6 +193,13 @@ export default function Dashboard({
                           {inv.recurrence.frequency} · next {inv.recurrence.nextRunDate}
                         </div>
                       ) : null}
+                      {inv.reminderCount ? (
+                        <div className="mt-1 flex items-center gap-1 text-[9px] uppercase tracking-wider text-slate-500">
+                          <MailCheck size={10} aria-hidden="true" />
+                          {inv.reminderCount} reminder{inv.reminderCount === 1 ? '' : 's'} ·{' '}
+                          {reminderStatusLabel(inv.reminderStatus)}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-6 py-4 text-slate-300 font-medium">{getClientName(inv.clientId)}</td>
                     <td className="px-6 py-4 text-slate-500">{inv.issueDate}</td>
@@ -209,7 +224,7 @@ export default function Dashboard({
                           Email
                         </a>
                         {canEdit && canRemind && (
-                          <SendReminderButton invoice={inv} />
+                          <SendReminderButton invoice={inv} onSent={onRecurrenceChanged} />
                         )}
                         {canEdit && (
                           <>
@@ -471,7 +486,13 @@ function ShareInvoiceButton({ invoice }: { invoice: Invoice }) {
   );
 }
 
-function SendReminderButton({ invoice }: { invoice: Invoice }) {
+function SendReminderButton({
+  invoice,
+  onSent,
+}: {
+  invoice: Invoice;
+  onSent?: () => void | Promise<void>;
+}) {
   const [status, setStatus] = useState<'idle' | 'working' | 'sent' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const lastSent = invoice.lastRemindedAt
@@ -480,6 +501,7 @@ function SendReminderButton({ invoice }: { invoice: Invoice }) {
         day: 'numeric',
       })
     : null;
+  const delivery = invoice.reminderStatus ? reminderStatusLabel(invoice.reminderStatus) : null;
 
   async function remind() {
     if (status === 'working') return;
@@ -489,6 +511,17 @@ function SendReminderButton({ invoice }: { invoice: Invoice }) {
       const result = await api.remindInvoice(invoice.id);
       setStatus('sent');
       setMessage(`Reminder sent to ${result.sentTo}.`);
+      void onSent?.();
+      window.setTimeout(() => {
+        void (async () => {
+          try {
+            await api.refreshReminderStatus(invoice.id);
+            await onSent?.();
+          } catch {
+            // The hourly status poll will catch up if the provider is slow.
+          }
+        })();
+      }, 3500);
       window.setTimeout(() => {
         setStatus('idle');
         setMessage('');
@@ -510,7 +543,7 @@ function SendReminderButton({ invoice }: { invoice: Invoice }) {
       title={
         message ||
         (lastSent
-          ? `Last reminder sent ${lastSent}. Send another email now.`
+          ? `Last reminder sent ${lastSent}${delivery ? ` · ${delivery}` : ''}. Send another email now.`
           : 'Send a payment reminder from Clarity')
       }
       className={`transition-colors ${

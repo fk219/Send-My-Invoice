@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Profile } from '../types';
-import { CreditCard, Hash, Globe, Sparkles, Type, Palette, Layout, AlertCircle, Upload, Trash2 } from 'lucide-react';
+import { CreditCard, Hash, Globe, Sparkles, Type, Palette, Layout, AlertCircle, Upload, Trash2, BellRing } from 'lucide-react';
 import { analyzeBrandColors, getGeminiKey, setGeminiKey } from '../services/geminiService';
 import { api } from '../services/api';
 import { GOOGLE_FONTS } from '../constants';
@@ -294,6 +294,100 @@ export default function Settings({ profile, setProfile, canEditProfile = true }:
                      />
                      <p className="text-xs text-slate-500 mt-2 font-light">This link will be automatically added to all new invoices.</p>
                   </div>
+               </div>
+            </section>
+
+            {/* Automatic reminders */}
+            <section className="bg-white/5 rounded-2xl border border-white/10 backdrop-blur-sm overflow-hidden">
+               <div className="p-6 border-b border-white/5 flex items-center gap-3 bg-white/[0.02]">
+                  <div className="p-2 rounded-lg bg-lime-400/10 text-lime-400">
+                     <BellRing size={20} />
+                  </div>
+                  <h2 className="font-semibold text-white tracking-wide">Automatic Reminders</h2>
+               </div>
+               <div className="p-8 space-y-6">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                     <div className="max-w-xl">
+                        <p className="text-sm font-medium text-white">Send payment reminders on a schedule</p>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                           Clarity checks every morning and emails the client once for each offset below.
+                           Only sent, partially paid or overdue invoices with a balance and a client email
+                           are included. Reminders stop as soon as the invoice is paid.
+                        </p>
+                     </div>
+                     <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(profile.autoReminders)}
+                        aria-label="Automatic payment reminders"
+                        onClick={() =>
+                           setProfile({
+                              ...profile,
+                              autoReminders: !profile.autoReminders,
+                              reminderOffsets:
+                                 profile.reminderOffsets && profile.reminderOffsets.length
+                                    ? profile.reminderOffsets
+                                    : [0, 7],
+                           })
+                        }
+                        className={`relative h-7 w-12 flex-shrink-0 rounded-full border transition-colors ${
+                           profile.autoReminders
+                              ? 'border-lime-400/40 bg-lime-400/80'
+                              : 'border-white/15 bg-white/10'
+                        }`}
+                     >
+                        <span
+                           className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                              profile.autoReminders ? 'left-6' : 'left-0.5'
+                           }`}
+                        />
+                     </button>
+                  </div>
+
+                  {profile.autoReminders ? (
+                     <div>
+                        <span className="text-[10px] font-medium uppercase tracking-[0.14em] text-slate-500">
+                           When to remind
+                        </span>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                           {[-7, -3, 0, 3, 7, 14].map((offset) => {
+                              const selected = (profile.reminderOffsets || []).includes(offset);
+                              const label =
+                                 offset === 0
+                                    ? 'On the due date'
+                                    : offset < 0
+                                      ? `${Math.abs(offset)} days before`
+                                      : `${offset} days after`;
+                              return (
+                                 <button
+                                    key={offset}
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => {
+                                       const current = profile.reminderOffsets || [];
+                                       const next = selected
+                                          ? current.filter((value) => value !== offset)
+                                          : [...current, offset].sort((a, b) => a - b);
+                                       if (!next.length) return;
+                                       setProfile({ ...profile, reminderOffsets: next });
+                                    }}
+                                    className={`rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                                       selected
+                                          ? 'border-lime-400/40 bg-lime-400/10 text-lime-300'
+                                          : 'border-white/10 bg-white/[0.02] text-slate-400 hover:border-white/20 hover:text-white'
+                                    }`}
+                                 >
+                                    {label}
+                                 </button>
+                              );
+                           })}
+                        </div>
+                        <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
+                           Each offset fires at most once per invoice and is skipped if the invoice was
+                           already reminded that day. Manual reminders on the dashboard keep working.
+                        </p>
+                     </div>
+                  ) : null}
                </div>
             </section>
             </fieldset>

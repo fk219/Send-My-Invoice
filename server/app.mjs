@@ -23,6 +23,7 @@ import {
   sendVerificationEmail,
   sendWorkspaceInviteEmail,
 } from "./email.mjs";
+import { verifySvixSignature } from "./svix.mjs";
 import { dbRateLimit } from "./rate-limit.mjs";
 import { summarizeInvoice } from "./invoice-total.mjs";
 
@@ -30,6 +31,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const PORT = Number(process.env.PORT || 8787);
 const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/+$/, "");
+const RESEND_API_BASE = (process.env.RESEND_API_BASE || "https://api.resend.com").replace(/\/+$/, "");
 const COOKIE = "clarity_session";
 const WORKSPACE_COOKIE = "clarity_workspace";
 const SESSION_DAYS = 30;
@@ -82,7 +84,16 @@ app.use(
     hsts: IS_PROD ? { maxAge: 31_536_000, includeSubDomains: true, preload: true } : false,
   }),
 );
-app.use(express.json({ limit: "6mb" }));
+app.use(
+  express.json({
+    limit: "6mb",
+    verify: (req, _res, buffer) => {
+      if (req.originalUrl?.startsWith("/api/webhooks/")) {
+        req.rawBody = Buffer.from(buffer);
+      }
+    },
+  }),
+);
 app.use(cookieParser());
 app.use("/api", (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store");
@@ -112,6 +123,46 @@ function error(status, message) {
   const err = new Error(message);
   err.status = status;
   return err;
+}
+
+async function syncReminderStatus(reminder) {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return { skipped: true, status: reminder.last_event || null };
+
+  try {
+    const response = await fetch(
+      `${RESEND_API_BASE}/emails/${encodeURIComponent(reminder.resend_id)}`,
+      {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!response.ok) {
+      await pool
+        .query("update invoice_reminders set checked_at=now() where id=$1", [reminder.id])
+        .catch(() => {});
+      return { ok: false, httpStatus: response.status, status: reminder.last_event || null };
+    }
+
+    const data = await response.json();
+    const event = String(data.last_event || data.status || "sent").replace(/^email\./, "");
+    await pool.query(
+      `update invoice_reminders
+       set last_event=$2, last_event_at=now(), checked_at=now()
+       where id=$1`,
+      [reminder.id, event],
+    );
+    return { ok: true, status: event };
+  } catch (statusError) {
+    await pool
+      .query("update invoice_reminders set checked_at=now() where id=$1", [reminder.id])
+      .catch(() => {});
+    return {
+      ok: false,
+      error: statusError?.message || String(statusError),
+      status: reminder.last_event || null,
+    };
+  }
 }
 
 function addDaysToDate(iso, days) {
@@ -386,6 +437,8 @@ function defaultProfile(user) {
     invoiceFormat: "INV-{YYYY}-{NNNN}",
     fontFamily: "sans",
     website: "",
+    autoReminders: false,
+    reminderOffsets: [0, 7],
   };
 }
 
@@ -696,10 +749,18 @@ app.get(
       ),
       pool.query(
         `select i.data, i.last_reminded_at, i.reminder_count,
-                r.frequency, r.next_run_date, r.active
+                r.frequency, r.next_run_date, r.active,
+                ev.type as last_reminder_event
          from invoices i
          left join recurring_invoices r
            on r.user_id = i.user_id and r.source_invoice_id = i.id
+         left join lateral (
+           select r.last_event as type
+           from invoice_reminders r
+           where r.user_id = i.user_id and r.invoice_id = i.id and r.last_event is not null
+           order by r.sent_at desc
+           limit 1
+         ) ev on true
          where i.user_id = $1
          order by i.created_at desc`,
         [ownerId],
@@ -740,6 +801,7 @@ app.get(
         ...row.data,
         lastRemindedAt: row.last_reminded_at,
         reminderCount: row.reminder_count,
+        reminderStatus: row.last_reminder_event ?? null,
         recurrence: recurrenceFromRow(row),
       })),
       workspace: {
@@ -1220,10 +1282,18 @@ app.get(
   asyncRoute(async (req, res) => {
     const { rows } = await pool.query(
       `select i.data, i.last_reminded_at, i.reminder_count,
-              r.frequency, r.next_run_date, r.active
+              r.frequency, r.next_run_date, r.active,
+              ev.type as last_reminder_event
        from invoices i
        left join recurring_invoices r
          on r.user_id = i.user_id and r.source_invoice_id = i.id
+       left join lateral (
+         select r.last_event as type
+         from invoice_reminders r
+         where r.user_id = i.user_id and r.invoice_id = i.id and r.last_event is not null
+         order by r.sent_at desc
+         limit 1
+       ) ev on true
        where i.user_id = $1
        order by i.created_at desc`,
       [workspaceId(req)],
@@ -1233,6 +1303,7 @@ app.get(
         ...row.data,
         lastRemindedAt: row.last_reminded_at,
         reminderCount: row.reminder_count,
+        reminderStatus: row.last_reminder_event ?? null,
         recurrence: recurrenceFromRow(row),
       })),
     });
@@ -1511,6 +1582,7 @@ app.post(
       currency: row.data?.currency || "USD",
       businessName: row.profile?.name || "Clarity",
       url: `${APP_URL}/i/${token}`,
+      offsetDays: 0,
     });
     if (delivery.skipped) {
       throw error(503, "Email is not configured on this deployment.");
@@ -1518,6 +1590,15 @@ app.post(
     if (delivery.delivered === false) {
       throw error(502, "The email provider did not accept the reminder. Try again.");
     }
+
+    await pool
+      .query(
+        `insert into invoice_reminders
+           (id, user_id, invoice_id, kind, offset_days, resend_id, status, last_event, last_event_at)
+         values ($1,$2,$3,'manual',null,$4,'sent','sent',now())`,
+        [crypto.randomUUID(), ownerId, req.params.id, delivery.id || null],
+      )
+      .catch((err) => console.error("[reminder record failed]", err?.message || err));
 
     const updated = await pool.query(
       `update invoices
@@ -1532,7 +1613,32 @@ app.post(
       sentTo: row.client_email,
       remindedAt: updated.rows[0].last_reminded_at,
       reminderCount: updated.rows[0].reminder_count,
+      reminderStatus: "email.sent",
+      resendId: delivery.id || null,
     });
+  }),
+);
+
+app.post(
+  "/api/invoices/:id/reminder-status",
+  requireAuth,
+  requireEditor,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const { rows } = await pool.query(
+      `select id, resend_id, last_event
+       from invoice_reminders
+       where user_id = $1 and invoice_id = $2 and resend_id is not null
+       order by sent_at desc
+       limit 1`,
+      [workspaceId(req), req.params.id],
+    );
+    if (!rows[0]) return res.json({ status: null });
+
+    const result = await syncReminderStatus(rows[0]);
+    if (result.skipped) throw error(503, "Email is not configured on this deployment.");
+    if (!result.ok) throw error(502, "Could not reach the email provider. Try again.");
+    res.json({ status: result.status });
   }),
 );
 
@@ -1665,6 +1771,255 @@ app.get(
       count: generated.length,
       at: new Date().toISOString(),
     });
+  }),
+);
+
+app.get(
+  "/api/cron/reminders",
+  asyncRoute(async (req, res) => {
+    const secret = process.env.CRON_SECRET;
+    if (secret && req.get("authorization") !== `Bearer ${secret}`) {
+      throw error(401, "Unauthorized.");
+    }
+
+    const today = isoDate(new Date());
+    const owners = await pool.query(
+      "select user_id, data from profiles where data->>'autoReminders' = 'true'",
+    );
+
+    let sent = 0;
+    let failed = 0;
+    let skipped = 0;
+    const reminders = [];
+
+    for (const owner of owners.rows) {
+      if (sent >= 100) break;
+      const settings = owner.data || {};
+      const rawOffsets = Array.isArray(settings.reminderOffsets)
+        ? settings.reminderOffsets
+        : [0, 7];
+      const offsets = [
+        ...new Set(
+          rawOffsets
+            .map(Number)
+            .filter((value) => Number.isInteger(value) && value >= -30 && value <= 60),
+        ),
+      ].slice(0, 6);
+      if (!offsets.length) continue;
+
+      for (const offset of offsets) {
+        if (sent >= 100) break;
+        const due = await pool.query(
+          `select i.id, i.data, i.public_token,
+                  c.email as client_email, c.name as client_name,
+                  p.data as profile
+           from invoices i
+           left join clients c on c.id = i.client_id and c.user_id = i.user_id
+           left join profiles p on p.user_id = i.user_id
+           where i.user_id = $1
+             and i.status in ('sent', 'partial', 'overdue')
+             and i.balance_cents > 0
+             and coalesce(c.email, '') <> ''
+             and i.due_date + $2::int = $3::date
+             and not exists (
+               select 1 from invoice_reminders r
+               where r.invoice_id = i.id and r.kind = 'auto' and r.offset_days = $2
+             )
+             and (i.last_reminded_at is null or i.last_reminded_at::date < $3::date)
+           order by i.due_date asc
+           limit 25`,
+          [owner.user_id, offset, today],
+        );
+
+        for (const row of due.rows) {
+          if (sent >= 100) break;
+          try {
+            let token = row.public_token;
+            if (!token) {
+              token = randomToken();
+              await pool.query(
+                `update invoices
+                 set public_token=$3, public_share_created_at=now(), updated_at=now()
+                 where id=$1 and user_id=$2`,
+                [row.id, owner.user_id, token],
+              );
+            }
+
+            const delivery = await sendInvoiceReminderEmail(
+              row.client_email,
+              row.client_name,
+              {
+                invoice: row.data,
+                number: row.data?.number || "invoice",
+                dueDate: row.data?.dueDate || "",
+                currency: row.data?.currency || "USD",
+                businessName: row.profile?.name || "Clarity",
+                url: `${APP_URL}/i/${token}`,
+                offsetDays: offset,
+              },
+            );
+
+            if (delivery.skipped) {
+              skipped += 1;
+              continue;
+            }
+            if (delivery.delivered === false) {
+              failed += 1;
+              console.error("[auto reminder failed]", row.id, offset);
+              continue;
+            }
+
+            await pool.query(
+              `insert into invoice_reminders
+                 (id, user_id, invoice_id, kind, offset_days, resend_id, status, last_event, last_event_at)
+               values ($1,$2,$3,'auto',$4,$5,'sent','sent',now())
+               on conflict do nothing`,
+              [crypto.randomUUID(), owner.user_id, row.id, offset, delivery.id || null],
+            );
+            await pool.query(
+              `update invoices
+               set last_reminded_at=now(), reminder_count=reminder_count + 1, updated_at=now()
+               where id=$1 and user_id=$2`,
+              [row.id, owner.user_id],
+            );
+            sent += 1;
+            reminders.push({ invoiceId: row.id, offset, sentTo: row.client_email });
+          } catch (reminderError) {
+            failed += 1;
+            console.error("Automatic reminder failed", reminderError);
+          }
+        }
+      }
+    }
+
+    res.json({
+      ok: true,
+      date: today,
+      sent,
+      failed,
+      skipped,
+      reminders,
+    });
+  }),
+);
+
+app.get(
+  "/api/cron/reminder-status",
+  asyncRoute(async (req, res) => {
+    const secret = process.env.CRON_SECRET;
+    if (secret && req.get("authorization") !== `Bearer ${secret}`) {
+      throw error(401, "Unauthorized.");
+    }
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      return res.json({ ok: true, skipped: true, checked: 0, updated: 0, failed: 0 });
+    }
+
+    const due = await pool.query(
+      `select id, resend_id, last_event
+       from invoice_reminders
+       where resend_id is not null
+         and sent_at > now() - interval '14 days'
+         and (
+           (last_event is null and (checked_at is null or checked_at < now() - interval '1 hour'))
+           or last_event in ('sent', 'delivery_delayed')
+           or (last_event = 'delivered' and (checked_at is null or checked_at < now() - interval '6 hours'))
+         )
+       order by sent_at desc
+       limit 40`,
+    );
+
+    let updated = 0;
+    let failed = 0;
+    for (const reminder of due.rows) {
+      const result = await syncReminderStatus(reminder);
+      if (result.skipped) {
+        return res.json({ ok: true, skipped: true, checked: 0, updated: 0, failed: 0 });
+      }
+      if (result.ok) {
+        updated += 1;
+      } else {
+        failed += 1;
+        if (result.error) {
+          console.error("[reminder status failed]", reminder.id, result.error);
+        }
+      }
+    }
+
+    res.json({ ok: true, checked: due.rows.length, updated, failed });
+  }),
+);
+
+app.post(
+  "/api/webhooks/resend",
+  asyncRoute(async (req, res) => {
+    const secret = process.env.RESEND_WEBHOOK_SECRET;
+    if (!secret) throw error(503, "Webhook signing secret is not configured.");
+
+    const valid = verifySvixSignature({
+      secret,
+      id: req.get("svix-id"),
+      timestamp: req.get("svix-timestamp"),
+      signature: req.get("svix-signature"),
+      payload: req.rawBody,
+    });
+    if (!valid) throw error(401, "Invalid webhook signature.");
+
+    const event = req.body || {};
+    const type = String(event.type || "").slice(0, 80);
+    const resendId = event?.data?.email_id || null;
+    const eventId = req.get("svix-id") || crypto.randomUUID();
+
+    let userId = null;
+    let invoiceId = null;
+    if (resendId) {
+      const { rows } = await pool.query(
+        `select user_id, invoice_id
+         from invoice_reminders
+         where resend_id = $1
+         order by sent_at desc
+         limit 1`,
+        [resendId],
+      );
+      if (rows[0]) {
+        userId = rows[0].user_id;
+        invoiceId = rows[0].invoice_id;
+      }
+    }
+
+    const eventTime = event.created_at ? new Date(event.created_at) : new Date();
+    await pool.query(
+      `insert into email_events
+         (id, user_id, invoice_id, resend_id, type, payload, created_at)
+       values ($1,$2,$3,$4,$5,$6,$7)
+       on conflict (id) do nothing`,
+      [
+        eventId,
+        userId,
+        invoiceId,
+        resendId,
+        type,
+        JSON.stringify(event),
+        Number.isNaN(eventTime.getTime()) ? new Date() : eventTime,
+      ],
+    );
+
+    if (resendId) {
+      await pool
+        .query(
+          `update invoice_reminders
+           set last_event=$2, last_event_at=$3, checked_at=now()
+           where resend_id=$1`,
+          [
+            resendId,
+            type.replace(/^email\./, "") || "sent",
+            Number.isNaN(eventTime.getTime()) ? new Date() : eventTime,
+          ],
+        )
+        .catch((err) => console.error("[webhook reminder update failed]", err?.message || err));
+    }
+
+    res.json({ ok: true });
   }),
 );
 

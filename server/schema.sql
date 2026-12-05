@@ -160,3 +160,42 @@ create table if not exists workspace_invites (
 create unique index if not exists workspace_invites_pending_idx
   on workspace_invites(owner_id, lower(email)) where accepted_at is null;
 create index if not exists workspace_invites_owner_idx on workspace_invites(owner_id);
+
+create table if not exists invoice_reminders (
+  id uuid primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  invoice_id text not null,
+  kind text not null default 'manual' check (kind in ('manual', 'auto')),
+  offset_days integer,
+  sent_at timestamptz not null default now(),
+  resend_id text,
+  status text not null default 'sent',
+  error text,
+  foreign key (user_id, invoice_id) references invoices(user_id, id) on delete cascade
+);
+
+create unique index if not exists invoice_reminders_auto_idx
+  on invoice_reminders(invoice_id, offset_days) where kind = 'auto';
+create index if not exists invoice_reminders_invoice_idx
+  on invoice_reminders(user_id, invoice_id, sent_at desc);
+create index if not exists invoice_reminders_resend_idx
+  on invoice_reminders(resend_id) where resend_id is not null;
+
+alter table invoice_reminders add column if not exists last_event text;
+alter table invoice_reminders add column if not exists last_event_at timestamptz;
+alter table invoice_reminders add column if not exists checked_at timestamptz;
+
+create table if not exists email_events (
+  id text primary key,
+  user_id uuid,
+  invoice_id text,
+  resend_id text,
+  type text not null,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  foreign key (user_id, invoice_id) references invoices(user_id, id) on delete cascade
+);
+
+create index if not exists email_events_resend_idx on email_events(resend_id);
+create index if not exists email_events_invoice_idx
+  on email_events(user_id, invoice_id, created_at desc);

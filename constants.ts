@@ -73,6 +73,8 @@ export const defaultProfile: Profile = {
   invoiceFormat: 'INV-{YYYY}-{NNNN}',
   fontFamily: 'sans',
   website: '',
+  autoReminders: false,
+  reminderOffsets: [0, 7],
 };
 
 export const statusColors: Record<string, string> = {
