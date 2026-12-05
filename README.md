@@ -101,7 +101,7 @@ redeploy so session cookies use the correct origin.
 - **One-click client reminders:** send a payment reminder through Resend with the invoice balance and public link; the dashboard records the last reminder and count.
 - **Recurring invoices:** weekly, monthly or quarterly schedules; a daily Vercel cron creates draft copies with fresh numbers and due dates. Pause or stop the schedule from the dashboard.
 - **Automatic reminders:** pick offsets before, on and after the due date in Settings. A daily cron emails unpaid invoices once per offset; manual reminders still work.
-- **Delivery tracking:** Resend status (sent, delivered, opened, bounced, delayed or marked spam) appears under the invoice. It refreshes hourly and immediately after a manual reminder.
+- **Delivery tracking:** Resend status (sent, delivered, opened, bounced, delayed or marked spam) appears under the invoice. A signed Resend webhook updates it in real time; an hourly poll can refresh status if a read-only Resend key is configured.
 - **Team workspaces:** invite by email as an editor or viewer. Existing accounts join immediately; new emails get a seven-day join link that creates the account and lands in the shared workspace. Editors share invoices, clients, branding and reminders; viewers get read-only access. Owners switch between their own workspace and shared workspaces from the sidebar.
 - Email and reminder drafts through the user's mail client.
 - JSON snapshot export.
