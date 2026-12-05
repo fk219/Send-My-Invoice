@@ -100,6 +100,8 @@ redeploy so session cookies use the correct origin.
 - **Public invoice portal:** create a read-only `/i/<token>` link, copy it from the dashboard, print or save it as PDF; the link can be revoked.
 - **One-click client reminders:** send a payment reminder through Resend with the invoice balance and public link; the dashboard records the last reminder and count.
 - **Recurring invoices:** weekly, monthly or quarterly schedules; a daily Vercel cron creates draft copies with fresh numbers and due dates. Pause or stop the schedule from the dashboard.
+- **Automatic reminders:** pick offsets before, on and after the due date in Settings. A daily cron emails unpaid invoices once per offset; manual reminders still work.
+- **Delivery tracking:** Resend status (sent, delivered, opened, bounced, delayed or marked spam) appears under the invoice. It refreshes hourly and immediately after a manual reminder.
 - **Team workspaces:** invite by email as an editor or viewer. Existing accounts join immediately; new emails get a seven-day join link that creates the account and lands in the shared workspace. Editors share invoices, clients, branding and reminders; viewers get read-only access. Owners switch between their own workspace and shared workspaces from the sidebar.
 - Email and reminder drafts through the user's mail client.
 - JSON snapshot export.
@@ -117,8 +119,8 @@ redeploy so session cookies use the correct origin.
   client; provider-delivered invoice email with open tracking is not built.
 - **A person can belong to one shared workspace at a time.** Use a separate account for a second team.
 - **Recurring invoices create drafts, not sent mail.** The daily job creates the next draft; the user reviews and sends it.
-- **No email open tracking.** Reminders are sent and recorded; Resend delivery events and open tracking are not wired to the dashboard.
-- **No scheduled reminder automation.** Reminders are one-click/manual, not a dunning schedule.
+- **Open tracking depends on the Resend domain setting.** Clarity displays whatever Resend reports; if open tracking is disabled on the sending domain, the status stops at delivered.
+- **Automatic reminders are workspace-wide.** There is no per-invoice pause yet; deleting the invoice or marking it paid stops the schedule.
 
 ## Security notes
 
