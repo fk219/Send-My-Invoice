@@ -174,8 +174,9 @@ create table if not exists invoice_reminders (
   foreign key (user_id, invoice_id) references invoices(user_id, id) on delete cascade
 );
 
-create unique index if not exists invoice_reminders_auto_idx
-  on invoice_reminders(invoice_id, offset_days) where kind = 'auto';
+drop index if exists invoice_reminders_auto_idx;
+create unique index if not exists invoice_reminders_auto_owner_idx
+  on invoice_reminders(user_id, invoice_id, offset_days) where kind = 'auto';
 create index if not exists invoice_reminders_invoice_idx
   on invoice_reminders(user_id, invoice_id, sent_at desc);
 create index if not exists invoice_reminders_resend_idx

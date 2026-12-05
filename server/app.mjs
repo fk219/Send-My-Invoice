@@ -1898,7 +1898,10 @@ app.get(
              and i.due_date + $2::int = $3::date
              and not exists (
                select 1 from invoice_reminders r
-               where r.invoice_id = i.id and r.kind = 'auto' and r.offset_days = $2
+               where r.user_id = i.user_id
+                 and r.invoice_id = i.id
+                 and r.kind = 'auto'
+                 and r.offset_days = $2
              )
              and (i.last_reminded_at is null or i.last_reminded_at::date < $3::date)
            order by i.due_date asc
