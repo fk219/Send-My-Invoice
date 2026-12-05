@@ -37,6 +37,14 @@ export type PaymentTerms = 'due_on_receipt' | 'net_15' | 'net_30' | 'net_60' | '
 
 export type InvoiceStatus = 'draft' | 'sent' | 'paid' | 'overdue' | 'partial';
 
+export type RecurrenceFrequency = 'weekly' | 'monthly' | 'quarterly';
+
+export type InvoiceRecurrence = {
+  frequency: RecurrenceFrequency;
+  nextRunDate: string;
+  active: boolean;
+};
+
 export interface InvoiceLabel {
   title: string;
   subtitle: string;
@@ -95,6 +103,9 @@ export interface Invoice {
   // Reminder history (populated by the API, not stored in the invoice JSON)
   lastRemindedAt?: string | null;
   reminderCount?: number;
+
+  // Recurring schedule (populated by the API)
+  recurrence?: InvoiceRecurrence | null;
 }
 
 export interface InvoiceSummary {

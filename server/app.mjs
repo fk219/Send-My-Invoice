@@ -13,7 +13,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import bcrypt from "bcryptjs";
-import { Pool } from "pg";
+import { Pool, types } from "pg";
 import { z } from "zod";
 import { attachDatabasePool } from "@vercel/functions";
 import { sendInvoiceReminderEmail, sendOpsAlertEmail, sendPasswordResetEmail, sendVerificationEmail } from "./email.mjs";
@@ -28,6 +28,11 @@ const COOKIE = "clarity_session";
 const SESSION_DAYS = 30;
 const IS_PROD = process.env.NODE_ENV === "production";
 const SECURE_COOKIE = APP_URL.startsWith("https://");
+
+// pg turns `date` columns into a local-midnight Date. Converting that to UTC
+// can shift the calendar day in timezones ahead of UTC. Keep date-only columns
+// as ISO strings so schedules and due dates do not move by a day.
+types.setTypeParser(1082, (value) => value);
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -100,6 +105,69 @@ function error(status, message) {
   const err = new Error(message);
   err.status = status;
   return err;
+}
+
+function addDaysToDate(iso, days) {
+  return new Date(Date.parse(`${iso}T00:00:00.000Z`) + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function dayGap(start, end) {
+  const diff = Math.round(
+    (Date.parse(`${end}T00:00:00.000Z`) - Date.parse(`${start}T00:00:00.000Z`)) / 86_400_000,
+  );
+  return Number.isFinite(diff) && diff > 0 ? diff : 14;
+}
+
+function addFrequency(iso, frequency) {
+  const date = new Date(`${iso}T00:00:00.000Z`);
+  if (frequency === "weekly") date.setUTCDate(date.getUTCDate() + 7);
+  else if (frequency === "quarterly") date.setUTCMonth(date.getUTCMonth() + 3);
+  else date.setUTCMonth(date.getUTCMonth() + 1);
+  return date.toISOString().slice(0, 10);
+}
+
+async function nextInvoiceNumber(db, userId, format, issueDate) {
+  const template = format || "INV-{YYYY}-{NNNN}";
+  const date = new Date(`${issueDate}T00:00:00.000Z`);
+  const year = String(date.getUTCFullYear());
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const marker = template.indexOf("{NNNN}");
+  const before = (marker >= 0 ? template.slice(0, marker) : template)
+    .replaceAll("{YYYY}", year)
+    .replaceAll("{MM}", month);
+  const after = marker >= 0 ? template.slice(marker + 6) : "";
+  const prefixPattern = `${before.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+  const { rows } = await db.query(
+    "select number from invoices where user_id = $1 and number like $2",
+    [userId, prefixPattern],
+  );
+  let max = 0;
+  for (const row of rows) {
+    const raw = row.number.slice(before.length, row.number.length - after.length);
+    const value = Number.parseInt(raw, 10);
+    if (Number.isFinite(value) && value > max) max = value;
+  }
+  const padding = template.includes("{NNNN}") ? 4 : 2;
+  for (let attempt = 1; attempt <= 9; attempt += 1) {
+    const candidate = `${before}${String(max + attempt).padStart(padding, "0")}${after}`;
+    const exists = await db.query("select 1 from invoices where user_id = $1 and number = $2", [
+      userId,
+      candidate,
+    ]);
+    if (!exists.rowCount) return candidate;
+  }
+  throw new Error("Could not allocate the next invoice number.");
+}
+
+function recurrenceFromRow(row) {
+  if (!row?.frequency) return null;
+  return {
+    frequency: row.frequency,
+    nextRunDate: isoDate(row.next_run_date),
+    active: Boolean(row.active),
+  };
 }
 
 function uniqueViolation(e) {
@@ -232,6 +300,11 @@ const InvoiceInput = z
   .passthrough();
 
 const ProfileInput = z.record(z.string(), z.unknown());
+
+const RecurrenceInput = z.object({
+  frequency: z.enum(["weekly", "monthly", "quarterly"]),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
 
 function parse(schema, value) {
   const result = schema.safeParse(value);
@@ -553,7 +626,13 @@ app.get(
         [req.user.id],
       ),
       pool.query(
-        "select data, last_reminded_at, reminder_count from invoices where user_id = $1 order by created_at desc",
+        `select i.data, i.last_reminded_at, i.reminder_count,
+                r.frequency, r.next_run_date, r.active
+         from invoices i
+         left join recurring_invoices r
+           on r.user_id = i.user_id and r.source_invoice_id = i.id
+         where i.user_id = $1
+         order by i.created_at desc`,
         [req.user.id],
       ),
     ]);
@@ -565,6 +644,7 @@ app.get(
         ...row.data,
         lastRemindedAt: row.last_reminded_at,
         reminderCount: row.reminder_count,
+        recurrence: recurrenceFromRow(row),
       })),
     });
   }),
@@ -698,7 +778,13 @@ app.get(
   requireAuth,
   asyncRoute(async (req, res) => {
     const { rows } = await pool.query(
-      "select data, last_reminded_at, reminder_count from invoices where user_id = $1 order by created_at desc",
+      `select i.data, i.last_reminded_at, i.reminder_count,
+              r.frequency, r.next_run_date, r.active
+       from invoices i
+       left join recurring_invoices r
+         on r.user_id = i.user_id and r.source_invoice_id = i.id
+       where i.user_id = $1
+       order by i.created_at desc`,
       [req.user.id],
     );
     res.json({
@@ -706,6 +792,7 @@ app.get(
         ...row.data,
         lastRemindedAt: row.last_reminded_at,
         reminderCount: row.reminder_count,
+        recurrence: recurrenceFromRow(row),
       })),
     });
   }),
@@ -789,11 +876,59 @@ app.delete(
   requireAuth,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
+    await pool.query(
+      "delete from recurring_invoices where user_id=$1 and source_invoice_id=$2",
+      [req.user.id, req.params.id],
+    );
     const { rowCount } = await pool.query("delete from invoices where id=$1 and user_id=$2", [
       req.params.id,
       req.user.id,
     ]);
     if (!rowCount) throw error(404, "Invoice not found.");
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  "/api/invoices/:id/recurrence",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const input = parse(RecurrenceInput, req.body);
+    if (input.startDate < isoDate(new Date())) {
+      throw error(400, "Choose today or a future date.");
+    }
+    const invoice = await pool.query("select 1 from invoices where id=$1 and user_id=$2", [
+      req.params.id,
+      req.user.id,
+    ]);
+    if (!invoice.rowCount) throw error(404, "Invoice not found.");
+
+    const { rows } = await pool.query(
+      `insert into recurring_invoices
+         (id, user_id, source_invoice_id, frequency, next_run_date, active, updated_at)
+       values ($1,$2,$3,$4,$5,true,now())
+       on conflict (user_id, source_invoice_id) do update set
+         frequency = excluded.frequency,
+         next_run_date = excluded.next_run_date,
+         active = true,
+         updated_at = now()
+       returning frequency, next_run_date, active`,
+      [crypto.randomUUID(), req.user.id, req.params.id, input.frequency, input.startDate],
+    );
+    res.json({ recurrence: recurrenceFromRow(rows[0]) });
+  }),
+);
+
+app.delete(
+  "/api/invoices/:id/recurrence",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    await pool.query(
+      "delete from recurring_invoices where user_id=$1 and source_invoice_id=$2",
+      [req.user.id, req.params.id],
+    );
     res.json({ ok: true });
   }),
 );
@@ -949,6 +1084,134 @@ app.post(
 /* ------------------------------------------------------------------ */
 /* Health, static host, errors                                        */
 /* ------------------------------------------------------------------ */
+
+app.get(
+  "/api/cron/recurring",
+  asyncRoute(async (req, res) => {
+    const secret = process.env.CRON_SECRET;
+    if (secret && req.get("authorization") !== `Bearer ${secret}`) {
+      throw error(401, "Unauthorized.");
+    }
+
+    const today = isoDate(new Date());
+    const due = await pool.query(
+      `select id from recurring_invoices
+       where active = true and next_run_date <= $1
+       order by next_run_date asc
+       limit 25`,
+      [today],
+    );
+
+    const generated = [];
+    for (const dueRow of due.rows) {
+      const client = await pool.connect();
+      try {
+        await client.query("begin");
+        const locked = await client.query(
+          "select * from recurring_invoices where id=$1 for update",
+          [dueRow.id],
+        );
+        const schedule = locked.rows[0];
+        if (!schedule || !schedule.active) {
+          await client.query("rollback");
+          continue;
+        }
+
+        const source = await client.query(
+          `select i.data, i.client_id, p.data as profile
+           from invoices i
+           left join profiles p on p.user_id = i.user_id
+           where i.id = $1 and i.user_id = $2`,
+          [schedule.source_invoice_id, schedule.user_id],
+        );
+        if (!source.rows[0]) {
+          await client.query(
+            "update recurring_invoices set active=false, updated_at=now() where id=$1",
+            [schedule.id],
+          );
+          await client.query("commit");
+          continue;
+        }
+
+        const sourceInvoice = source.rows[0].data;
+        const profile = source.rows[0].profile || {};
+        const gap = dayGap(sourceInvoice.issueDate, sourceInvoice.dueDate);
+        let runDate = isoDate(schedule.next_run_date);
+        let created = 0;
+
+        while (runDate <= today && created < 12) {
+          const newId = crypto.randomUUID();
+          const number = await nextInvoiceNumber(
+            client,
+            schedule.user_id,
+            profile.invoiceFormat,
+            runDate,
+          );
+          const nextData = {
+            ...sourceInvoice,
+            id: newId,
+            number,
+            issueDate: runDate,
+            dueDate: addDaysToDate(runDate, gap),
+            status: "draft",
+            amountPaid: 0,
+          };
+          const totals = summarizeInvoice(nextData);
+          await client.query(
+            `insert into invoices
+               (id, user_id, client_id, number, status, issue_date, due_date,
+                currency, total_cents, balance_cents, data)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+            [
+              newId,
+              schedule.user_id,
+              source.rows[0].client_id,
+              number,
+              "draft",
+              runDate,
+              nextData.dueDate,
+              nextData.currency || "USD",
+              Math.round(totals.total * 100),
+              Math.round(totals.balance * 100),
+              JSON.stringify(nextData),
+            ],
+          );
+          generated.push({
+            id: newId,
+            number,
+            sourceId: schedule.source_invoice_id,
+            issueDate: runDate,
+          });
+          runDate = addFrequency(runDate, schedule.frequency);
+          created += 1;
+        }
+
+        if (created > 0) {
+          await client.query(
+            `update recurring_invoices
+             set next_run_date=$2, last_run_at=now(), last_generated_invoice_id=$3, updated_at=now()
+             where id=$1`,
+            [schedule.id, runDate, generated[generated.length - 1].id],
+          );
+        }
+        await client.query("commit");
+      } catch (recurringError) {
+        await client.query("rollback").catch(() => {});
+        console.error("Recurring invoice failed", recurringError);
+      } finally {
+        client.release();
+      }
+    }
+
+    res.json({
+      ok: true,
+      service: "clarity-invoice",
+      generated,
+      count: generated.length,
+      at: new Date().toISOString(),
+    });
+  }),
+);
 
 app.get(
   "/api/cron/heartbeat",

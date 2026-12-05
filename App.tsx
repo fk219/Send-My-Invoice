@@ -71,6 +71,18 @@ export default function App() {
     setCurrentView('dashboard');
   };
 
+  const refreshWorkspace = async () => {
+    try {
+      const data = await api.bootstrap();
+      skipProfileSave.current = true;
+      setProfile(data.profile);
+      setClients(data.clients);
+      setInvoices(data.invoices);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh the workspace.');
+    }
+  };
+
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -240,6 +252,7 @@ export default function App() {
             profile={profile}
             onNewInvoice={handleCreateInvoice}
             onEditInvoice={handleEditInvoice}
+            onRecurrenceChanged={refreshWorkspace}
           />
         );
       case 'invoices':

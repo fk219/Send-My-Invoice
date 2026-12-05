@@ -116,3 +116,20 @@ create unique index if not exists invoices_public_token_idx
 create index if not exists invoices_user_idx on invoices(user_id, created_at desc);
 create index if not exists invoices_status_idx on invoices(user_id, status);
 create index if not exists invoices_client_idx on invoices(client_id);
+
+create table if not exists recurring_invoices (
+  id uuid primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  source_invoice_id text not null,
+  frequency text not null check (frequency in ('weekly', 'monthly', 'quarterly')),
+  next_run_date date not null,
+  active boolean not null default true,
+  last_run_at timestamptz,
+  last_generated_invoice_id text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, source_invoice_id)
+);
+
+create index if not exists recurring_invoices_due_idx
+  on recurring_invoices(next_run_date) where active = true;

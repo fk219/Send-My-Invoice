@@ -1,4 +1,4 @@
-import type { Client, Invoice, Profile } from '../types';
+import type { Client, Invoice, InvoiceRecurrence, Profile, RecurrenceFrequency } from '../types';
 
 export type AuthUser = { id: string; email: string; name: string; emailVerified?: boolean };
 
@@ -121,6 +121,15 @@ export const api = {
       remindedAt: string;
       reminderCount: number;
     }>(`/api/invoices/${encodeURIComponent(id)}/remind`, { method: 'POST' }),
+  saveRecurrence: (id: string, input: { frequency: RecurrenceFrequency; startDate: string }) =>
+    request<{ recurrence: InvoiceRecurrence }>(
+      `/api/invoices/${encodeURIComponent(id)}/recurrence`,
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+  deleteRecurrence: (id: string) =>
+    request<{ ok: true }>(`/api/invoices/${encodeURIComponent(id)}/recurrence`, {
+      method: 'DELETE',
+    }),
   deleteAccount: (input: { password: string; confirm: 'DELETE' }) =>
     request<{ ok: true }>('/api/account', {
       method: 'DELETE',

@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
-import { Client, Invoice, Profile } from '../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Client, Invoice, InvoiceRecurrence, Profile, RecurrenceFrequency } from '../types';
 import { formatMoney, summarizeInvoice } from '../services/invoiceMath';
 import { effectiveStatus, invoiceEmailHref } from '../services/invoiceDelivery';
 import { api } from '../services/api';
-import { Plus, ArrowUpRight, DollarSign, Clock } from 'lucide-react';
+import { Plus, ArrowUpRight, DollarSign, Clock, Repeat2, X } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 interface DashboardProps {
@@ -12,10 +12,19 @@ interface DashboardProps {
   profile: Profile;
   onNewInvoice: () => void;
   onEditInvoice: (inv: Invoice) => void;
+  onRecurrenceChanged?: () => void | Promise<void>;
 }
 
-export default function Dashboard({ invoices, clients, profile, onNewInvoice, onEditInvoice }: DashboardProps) {
+export default function Dashboard({
+  invoices,
+  clients,
+  profile,
+  onNewInvoice,
+  onEditInvoice,
+  onRecurrenceChanged,
+}: DashboardProps) {
   const currency = profile.currency || 'USD';
+  const [recurrenceFor, setRecurrenceFor] = useState<Invoice | null>(null);
 
   const stats = useMemo(() => {
     let totalRevenue = 0;
@@ -158,7 +167,15 @@ export default function Dashboard({ invoices, clients, profile, onNewInvoice, on
 
                 return (
                   <tr key={inv.id} className="hover:bg-white/[0.02] transition-colors group">
-                    <td className="px-6 py-4 font-mono text-lime-400">{inv.number}</td>
+                    <td className="px-6 py-4">
+                      <div className="font-mono text-lime-400">{inv.number}</div>
+                      {inv.recurrence?.active ? (
+                        <div className="mt-1 flex items-center gap-1 text-[9px] uppercase tracking-wider text-slate-500">
+                          <Repeat2 size={10} aria-hidden="true" />
+                          {inv.recurrence.frequency} · next {inv.recurrence.nextRunDate}
+                        </div>
+                      ) : null}
+                    </td>
                     <td className="px-6 py-4 text-slate-300 font-medium">{getClientName(inv.clientId)}</td>
                     <td className="px-6 py-4 text-slate-500">{inv.issueDate}</td>
                     <td className="px-6 py-4 font-medium text-white">{formatMoney(total, inv.currency || currency)}</td>
@@ -185,6 +202,13 @@ export default function Dashboard({ invoices, clients, profile, onNewInvoice, on
                           <SendReminderButton invoice={inv} />
                         )}
                         <button
+                          onClick={() => setRecurrenceFor(inv)}
+                          className="text-slate-500 hover:text-lime-300 transition-colors"
+                          title="Set up a recurring schedule for this invoice"
+                        >
+                          Repeat
+                        </button>
+                        <button
                           onClick={() => onEditInvoice(inv)}
                           className="text-slate-500 hover:text-white transition-colors p-2 hover:bg-white/5 rounded-lg opacity-0 group-hover:opacity-100"
                         >
@@ -204,6 +228,173 @@ export default function Dashboard({ invoices, clients, profile, onNewInvoice, on
               )}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {recurrenceFor ? (
+        <RecurrenceDialog
+          invoice={recurrenceFor}
+          onClose={() => setRecurrenceFor(null)}
+          onSaved={onRecurrenceChanged}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function RecurrenceDialog({
+  invoice,
+  onClose,
+  onSaved,
+}: {
+  invoice: Invoice;
+  onClose: () => void;
+  onSaved?: () => void | Promise<void>;
+}) {
+  const existing = invoice.recurrence ?? null;
+  const [frequency, setFrequency] = useState<RecurrenceFrequency>(existing?.frequency ?? 'monthly');
+  const [startDate, setStartDate] = useState(
+    existing?.nextRunDate ?? new Date(Date.now() + 86_400_000).toISOString().slice(0, 10),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.saveRecurrence(invoice.id, { frequency, startDate });
+      await onSaved?.();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the schedule.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function stop() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteRecurrence(invoice.id);
+      await onSaved?.();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not stop the schedule.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="recurrence-title"
+      onMouseDown={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-6 shadow-2xl"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.14em] text-slate-500">Repeat invoice</p>
+            <h3 id="recurrence-title" className="mt-1 font-display text-xl font-semibold tracking-wide text-white">
+              {invoice.number}
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+            aria-label="Close"
+            autoFocus
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <p className="mt-4 text-xs leading-relaxed text-slate-400">
+          Clarity creates a draft invoice on this schedule. You review and send each one. The first
+          draft appears on the date below.
+        </p>
+
+        <div className="mt-5">
+          <span className="text-[10px] uppercase tracking-wider text-slate-500">Frequency</span>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {(['weekly', 'monthly', 'quarterly'] as RecurrenceFrequency[]).map((option) => (
+              <button
+                key={option}
+                type="button"
+                onClick={() => setFrequency(option)}
+                className={`rounded-xl border px-3 py-2.5 text-xs font-medium capitalize transition-colors ${
+                  frequency === option
+                    ? 'border-lime-400/40 bg-lime-400/10 text-lime-300'
+                    : 'border-white/10 bg-white/[0.02] text-slate-400 hover:border-white/20 hover:text-white'
+                }`}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <label className="mt-5 block">
+          <span className="text-[10px] uppercase tracking-wider text-slate-500">First invoice date</span>
+          <input
+            type="date"
+            value={startDate}
+            min={new Date().toISOString().slice(0, 10)}
+            onChange={(event) => setStartDate(event.target.value)}
+            className="mt-2 w-full rounded-xl border border-white/10 bg-black/20 p-3 text-sm text-white outline-none focus:border-lime-400/50"
+          />
+        </label>
+
+        {existing ? (
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2.5 text-[11px] text-slate-400">
+            <Repeat2 size={13} className="text-lime-400" aria-hidden="true" />
+            Currently {existing.frequency} · next {existing.nextRunDate}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div role="alert" className="mt-4 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2.5 text-xs text-red-300">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="mt-6 flex gap-2">
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={busy}
+            className="flex-1 rounded-xl bg-lime-400 px-4 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-lime-300 disabled:opacity-50"
+          >
+            {busy ? 'Saving…' : existing ? 'Update schedule' : 'Start repeating'}
+          </button>
+          {existing ? (
+            <button
+              type="button"
+              onClick={() => void stop()}
+              disabled={busy}
+              className="rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm font-medium text-red-200 transition-colors hover:bg-red-400/20 disabled:opacity-50"
+            >
+              Stop
+            </button>
+          ) : null}
         </div>
       </div>
     </div>
