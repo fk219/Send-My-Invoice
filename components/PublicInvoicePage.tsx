@@ -138,7 +138,7 @@ export default function PublicInvoicePage({
       </main>
 
       <footer className="public-invoice-foot">
-        <span>Read-only invoice · this link can be revoked by the sender.</span>
+        <span>Read-only invoice · shared securely by the sender.</span>
         <button type="button" onClick={onClose}>
           Sent with <strong>Clarity</strong>
         </button>

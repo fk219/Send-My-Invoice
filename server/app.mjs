@@ -825,7 +825,7 @@ app.get(
 
     res.json({
       invoice,
-      profile: rows[0].profile ?? null,
+      profile: rows[0].profile ? { ...rows[0].profile, id: "" } : null,
       client,
       sharedAt: rows[0].public_share_created_at,
     });
