@@ -100,6 +100,7 @@ redeploy so session cookies use the correct origin.
 - **Public invoice portal:** create a read-only `/i/<token>` link, copy it from the dashboard, print or save it as PDF; the link can be revoked.
 - **One-click client reminders:** send a payment reminder through Resend with the invoice balance and public link; the dashboard records the last reminder and count.
 - **Recurring invoices:** weekly, monthly or quarterly schedules; a daily Vercel cron creates draft copies with fresh numbers and due dates. Pause or stop the schedule from the dashboard.
+- **Team workspaces:** invite an existing Clarity account as an editor or viewer. Editors share invoices, clients, branding and reminders; viewers get read-only access. Owners switch between their own workspace and shared workspaces from the sidebar.
 - Email and reminder drafts through the user's mail client.
 - JSON snapshot export.
 - **Self-serve account deletion:** password + typed confirmation, cascading profile, clients, invoices, sessions and public links.
@@ -114,7 +115,7 @@ redeploy so session cookies use the correct origin.
 - **Invoice delivery is still a mail draft.** Clarity sends verification/reset
   email itself, but the invoice PDF is attached manually from the user's mail
   client; provider-delivered invoice email with open tracking is not built.
-- **No team workspaces yet.** One account owns its data.
+- **Team invitations require an existing Clarity account.** An owner adds a registered email; there is no pending-invite signup link yet. A person can belong to one shared workspace at a time.
 - **Recurring invoices create drafts, not sent mail.** The daily job creates the next draft; the user reviews and sends it.
 - **No email open tracking.** Reminders are sent and recorded; Resend delivery events and open tracking are not wired to the dashboard.
 - **No scheduled reminder automation.** Reminders are one-click/manual, not a dunning schedule.
