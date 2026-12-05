@@ -1,7 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Client, Invoice, Profile } from '../types';
 import { formatMoney, summarizeInvoice } from '../services/invoiceMath';
 import { effectiveStatus, invoiceEmailHref, reminderEmailHref } from '../services/invoiceDelivery';
+import { api } from '../services/api';
 import { Plus, ArrowUpRight, DollarSign, Clock } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
@@ -172,6 +173,7 @@ export default function Dashboard({ invoices, clients, profile, onNewInvoice, on
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2 text-xs">
+                        <ShareInvoiceButton invoice={inv} />
                         <a
                           href={invoiceEmailHref(inv, client, profile)}
                           className="text-slate-500 hover:text-lime-300 transition-colors"
@@ -211,6 +213,62 @@ export default function Dashboard({ invoices, clients, profile, onNewInvoice, on
         </div>
       </div>
     </div>
+  );
+}
+
+function ShareInvoiceButton({ invoice }: { invoice: Invoice }) {
+  const [status, setStatus] = useState<'idle' | 'working' | 'copied' | 'error'>('idle');
+  const [message, setMessage] = useState('');
+
+  async function share() {
+    if (status === 'working') return;
+    setStatus('working');
+    setMessage('Creating a public link…');
+    try {
+      const { url } = await api.shareInvoice(invoice.id);
+      try {
+        await navigator.clipboard.writeText(url);
+        setMessage('Link copied to your clipboard.');
+      } catch {
+        window.prompt('Copy this invoice link', url);
+        setMessage('Link ready. Copy it from the prompt.');
+      }
+      setStatus('copied');
+      window.setTimeout(() => {
+        setStatus('idle');
+        setMessage('');
+      }, 3200);
+    } catch (error) {
+      setStatus('error');
+      setMessage(error instanceof Error ? error.message : 'Could not create the link.');
+      window.setTimeout(() => {
+        setStatus('idle');
+        setMessage('');
+      }, 4200);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void share()}
+      title={message || 'Create a public, read-only invoice link'}
+      className={`transition-colors ${
+        status === 'copied'
+          ? 'text-lime-300'
+          : status === 'error'
+            ? 'text-red-300'
+            : 'text-slate-500 hover:text-lime-300'
+      }`}
+    >
+      {status === 'working'
+        ? 'Sharing…'
+        : status === 'copied'
+          ? 'Copied'
+          : status === 'error'
+            ? 'Retry'
+            : 'Share'}
+    </button>
   );
 }
 

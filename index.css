@@ -187,3 +187,277 @@ html[data-theme='light'] #invoice-preview-container {
     scroll-behavior: auto !important;
   }
 }
+
+/* Public invoice portal */
+.public-invoice-page {
+  min-height: 100vh;
+  background: #eef2f7;
+  color: #0f172a;
+  padding-bottom: 42px;
+}
+
+.public-invoice-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid #d7dfe9;
+  background: rgba(238, 242, 247, 0.94);
+  backdrop-filter: blur(14px);
+}
+
+.public-invoice-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 12px 20px;
+}
+
+.public-invoice-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  color: #0f172a;
+  cursor: pointer;
+  padding: 0;
+}
+
+.public-invoice-brand > span {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  background: #0b0f0a;
+  color: #a3e635;
+  font-family: Georgia, serif;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.public-invoice-brand strong {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.public-invoice-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.public-invoice-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.public-invoice-status-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.public-invoice-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease;
+}
+
+.public-invoice-button:hover {
+  border-color: #0f172a;
+  background: #f8fafc;
+}
+
+.public-invoice-main {
+  padding: 26px 16px 0;
+}
+
+.public-invoice-meta {
+  max-width: 794px;
+  margin: 0 auto 12px;
+  color: #64748b;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.public-invoice-paper {
+  width: 794px;
+  margin: 0 auto;
+  background: #ffffff;
+  box-shadow: 0 28px 70px -34px rgba(15, 23, 42, 0.35);
+}
+
+.public-invoice-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 794px;
+  margin: 16px auto 0;
+  padding-top: 14px;
+  border-top: 1px solid #d7dfe9;
+  color: #64748b;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.public-invoice-foot button {
+  border: 0;
+  background: transparent;
+  color: #0f172a;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.public-invoice-foot strong {
+  font-weight: 600;
+}
+
+.public-invoice-state {
+  display: flex;
+  min-height: 100vh;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+
+.public-invoice-state h1 {
+  margin: 18px 0 0;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 38px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.public-invoice-state p {
+  max-width: 42ch;
+  margin: 8px 0 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.public-invoice-state .public-invoice-button {
+  margin-top: 22px;
+}
+
+.public-invoice-state-mark {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #b91c1c;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 18px;
+}
+
+@media (max-width: 840px) {
+  .public-invoice-paper {
+    zoom: 0.88;
+  }
+}
+
+@media (max-width: 720px) {
+  .public-invoice-paper {
+    zoom: 0.76;
+  }
+}
+
+@media (max-width: 560px) {
+  .public-invoice-paper {
+    zoom: 0.6;
+  }
+
+  .public-invoice-bar-inner {
+    padding-inline: 14px;
+  }
+
+  .public-invoice-meta {
+    padding-inline: 4px;
+  }
+
+  .public-invoice-foot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding-inline: 4px;
+  }
+}
+
+@media (max-width: 430px) {
+  .public-invoice-paper {
+    zoom: 0.44;
+  }
+
+  .public-invoice-status {
+    display: none;
+  }
+}
+
+@media (max-width: 380px) {
+  .public-invoice-paper {
+    zoom: 0.4;
+  }
+}
+
+@media print {
+  .public-invoice-bar,
+  .public-invoice-foot,
+  .public-invoice-meta {
+    display: none !important;
+  }
+
+  .public-invoice-page {
+    background: #ffffff;
+    padding: 0;
+  }
+
+  .public-invoice-main {
+    padding: 0;
+  }
+
+  .public-invoice-paper {
+    width: 100%;
+    zoom: 1;
+    box-shadow: none;
+  }
+}

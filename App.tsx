@@ -18,6 +18,7 @@ import Guide from './components/Guide';
 import ThemeToggle from './components/ThemeToggle';
 import AuthScreen from './components/AuthScreen';
 import { ResetPasswordScreen, VerifyEmailScreen } from './components/AuthFlow';
+import PublicInvoicePage from './components/PublicInvoicePage';
 import LandingPage from './components/landing/LandingPage';
 import { Invoice, Client, Profile } from './types';
 import { defaultProfile } from './constants';
@@ -37,12 +38,19 @@ function readAuthLink():
   return null;
 }
 
+function readInvoiceLink(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.pathname.match(/^\/i\/([A-Za-z0-9_-]+)\/?$/);
+  return match?.[1] ?? null;
+}
+
 export default function App() {
   const [currentView, setCurrentView] = useState<View>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authMode, setAuthMode] = useState<'login' | 'signup' | null>(null);
   const [authLink, setAuthLink] = useState(readAuthLink);
+  const [invoiceToken, setInvoiceToken] = useState(readInvoiceLink);
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,6 +141,11 @@ export default function App() {
     } else {
       setUser({ ...user, emailVerified: true });
     }
+  };
+
+  const closeInvoiceLink = () => {
+    window.history.replaceState({}, '', '/');
+    setInvoiceToken(null);
   };
 
   const logout = async () => {
@@ -259,6 +272,10 @@ export default function App() {
         return <div>Not Found</div>;
     }
   };
+
+  if (invoiceToken) {
+    return <PublicInvoicePage token={invoiceToken} onClose={closeInvoiceLink} />;
+  }
 
   if (authLink?.kind === 'reset') {
     return <ResetPasswordScreen token={authLink.token} onDone={() => closeAuthLink('reset')} />;

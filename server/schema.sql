@@ -96,11 +96,18 @@ create table if not exists invoices (
   total_cents integer not null default 0,
   balance_cents integer not null default 0,
   data jsonb not null,
+  public_token text,
+  public_share_created_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   primary key (user_id, id),
   unique (user_id, number)
 );
+
+alter table invoices add column if not exists public_token text;
+alter table invoices add column if not exists public_share_created_at timestamptz;
+create unique index if not exists invoices_public_token_idx
+  on invoices(public_token) where public_token is not null;
 
 create index if not exists invoices_user_idx on invoices(user_id, created_at desc);
 create index if not exists invoices_status_idx on invoices(user_id, status);

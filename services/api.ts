@@ -9,6 +9,13 @@ export type Bootstrap = {
   invoices: Invoice[];
 };
 
+export type PublicInvoice = {
+  invoice: Invoice;
+  profile: Profile | null;
+  client: Client | null;
+  sharedAt: string | null;
+};
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -98,4 +105,15 @@ export const api = {
     }),
   deleteInvoice: (id: string) =>
     request<{ ok: true }>(`/api/invoices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  shareInvoice: (id: string) =>
+    request<{ token: string; url: string }>(
+      `/api/invoices/${encodeURIComponent(id)}/share`,
+      { method: 'POST' },
+    ),
+  revokeInvoiceShare: (id: string) =>
+    request<{ ok: true }>(`/api/invoices/${encodeURIComponent(id)}/share`, {
+      method: 'DELETE',
+    }),
+  getPublicInvoice: (token: string) =>
+    request<PublicInvoice>(`/api/public/invoices/${encodeURIComponent(token)}`),
 };

@@ -301,6 +301,13 @@ const resendLimiter = dbRateLimit(pool, {
   message: "That address has asked for several emails. Try again in an hour.",
 });
 
+const publicInvoiceLimiter = dbRateLimit(pool, {
+  prefix: "public-invoice",
+  limit: 120,
+  windowMs: 15 * 60 * 1000,
+  message: "Too many invoice views from this connection. Try again shortly.",
+});
+
 const TOKEN_MINUTES = { verify_email: 24 * 60, reset_password: 60 };
 
 async function issueAuthToken(userId, kind) {
@@ -738,6 +745,90 @@ app.delete(
     ]);
     if (!rowCount) throw error(404, "Invoice not found.");
     res.json({ ok: true });
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* Public invoice portal                                              */
+/* ------------------------------------------------------------------ */
+
+app.post(
+  "/api/invoices/:id/share",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const { rows } = await pool.query(
+      "select public_token from invoices where id=$1 and user_id=$2 limit 1",
+      [req.params.id, req.user.id],
+    );
+    if (!rows[0]) throw error(404, "Invoice not found.");
+
+    let token = rows[0].public_token;
+    if (!token) {
+      token = randomToken();
+      await pool.query(
+        `update invoices
+         set public_token=$3, public_share_created_at=now(), updated_at=now()
+         where id=$1 and user_id=$2`,
+        [req.params.id, req.user.id, token],
+      );
+    }
+
+    res.json({ token, url: `${APP_URL}/i/${token}` });
+  }),
+);
+
+app.delete(
+  "/api/invoices/:id/share",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const { rowCount } = await pool.query(
+      `update invoices
+       set public_token=null, public_share_created_at=null, updated_at=now()
+       where id=$1 and user_id=$2`,
+      [req.params.id, req.user.id],
+    );
+    if (!rowCount) throw error(404, "Invoice not found.");
+    res.json({ ok: true });
+  }),
+);
+
+app.get(
+  "/api/public/invoices/:token",
+  publicInvoiceLimiter,
+  asyncRoute(async (req, res) => {
+    const token = String(req.params.token || "");
+    if (!/^[A-Za-z0-9_-]{20,120}$/.test(token)) {
+      throw error(404, "Invoice not found.");
+    }
+
+    const { rows } = await pool.query(
+      `select i.data, i.user_id, i.public_share_created_at, p.data as profile
+       from invoices i
+       left join profiles p on p.user_id = i.user_id
+       where i.public_token = $1
+       limit 1`,
+      [token],
+    );
+    if (!rows[0]) throw error(404, "Invoice not found.");
+
+    const invoice = rows[0].data;
+    let client = null;
+    if (invoice?.clientId) {
+      const clientResult = await pool.query(
+        "select id, name, email, address from clients where id=$1 and user_id=$2 limit 1",
+        [invoice.clientId, rows[0].user_id],
+      );
+      client = clientResult.rows[0] ?? null;
+    }
+
+    res.json({
+      invoice,
+      profile: rows[0].profile ?? null,
+      client,
+      sharedAt: rows[0].public_share_created_at,
+    });
   }),
 );
 
