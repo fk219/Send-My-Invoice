@@ -1983,6 +1983,14 @@ app.post(
     const { user_id: userId, invoice_id: invoiceId } = rows[0];
 
     const eventTime = event.created_at ? new Date(event.created_at) : new Date();
+    const payload = { ...event };
+    delete payload.html;
+    delete payload.text;
+    if (payload.data && typeof payload.data === "object") {
+      payload.data = { ...payload.data };
+      delete payload.data.html;
+      delete payload.data.text;
+    }
     await pool.query(
       `insert into email_events
          (id, user_id, invoice_id, resend_id, type, payload, created_at)
@@ -1994,7 +2002,7 @@ app.post(
         invoiceId,
         resendId,
         type,
-        JSON.stringify(event),
+        JSON.stringify(payload),
         Number.isNaN(eventTime.getTime()) ? new Date() : eventTime,
       ],
     );
