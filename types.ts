@@ -91,6 +91,10 @@ export interface Invoice {
 
   // Custom Labels
   labels: InvoiceLabel;
+
+  // Reminder history (populated by the API, not stored in the invoice JSON)
+  lastRemindedAt?: string | null;
+  reminderCount?: number;
 }
 
 export interface InvoiceSummary {

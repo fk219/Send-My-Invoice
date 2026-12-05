@@ -1,3 +1,5 @@
+import { summarizeInvoice } from "./invoice-total.mjs";
+
 /**
  * Transactional email for Clarity.
  *
@@ -125,5 +127,59 @@ export async function sendPasswordResetEmail(to, name, token) {
       note: "Reset your Clarity password. This link expires in 60 minutes.",
     }),
     text: `Hi ${name || "there"},\n\nReset your Clarity password:\n${link}\n\nThis link expires in 60 minutes and can only be used once.`,
+  });
+}
+
+function money(value, currency) {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency || "USD",
+      maximumFractionDigits: 2,
+    }).format(Number(value) || 0);
+  } catch {
+    return `${currency || "USD"} ${(Number(value) || 0).toFixed(2)}`;
+  }
+}
+
+export async function sendInvoiceReminderEmail(to, clientName, details) {
+  const totals = summarizeInvoice(details.invoice);
+  const total = money(totals.total, details.currency);
+  const balance = money(totals.balance, details.currency);
+  const link = details.url;
+  const business = details.businessName || "your invoice";
+  return sendEmail({
+    to,
+    subject: `Reminder: invoice ${details.number} from ${business}`,
+    html: shell({
+      heading: "A friendly reminder.",
+      body: `<p style="margin:0">Hi ${escapeHtml(clientName || "there")},</p>
+        <p style="margin:14px 0 0">Invoice <strong>${escapeHtml(details.number)}</strong> for ${escapeHtml(total)} was due on ${escapeHtml(details.dueDate)}. The balance now is <strong>${escapeHtml(balance)}</strong>.</p>
+        <p style="margin:14px 0 0">You can view, print or save the invoice from the link below.</p>
+        <p style="margin:14px 0 0">If payment is already on its way, thank you — please ignore this note.</p>`,
+      action: { href: link, label: "View the invoice" },
+      note: `A reminder from ${business}.`,
+    }),
+    text: `Hi ${clientName || "there"},\n\nInvoice ${details.number} for ${total} was due on ${details.dueDate}. Balance: ${balance}.\n\nView the invoice:\n${link}\n\nIf payment is already on its way, thank you — please ignore this note.\n\n${business}`,
+  });
+}
+
+export async function sendOpsAlertEmail(subject, detail) {
+  const to = process.env.ALERT_EMAIL;
+  if (!to) {
+    console.error("[alert skipped: ALERT_EMAIL missing]", subject, detail);
+    return { skipped: true };
+  }
+  return sendEmail({
+    to,
+    subject: `[Clarity] ${subject}`,
+    html: shell({
+      heading: "Service alert.",
+      body: `<p style="margin:0"><strong>${escapeHtml(subject)}</strong></p>
+        <pre style="margin:14px 0 0;white-space:pre-wrap;font-family:'Courier New',monospace;font-size:11px;line-height:1.6;color:#3f3a2f">${escapeHtml(detail)}</pre>`,
+      action: { href: `${APP_URL}/api/health`, label: "Check health" },
+      note: "Automated Clarity health check.",
+    }),
+    text: `[Clarity] ${subject}\n\n${detail}`,
   });
 }

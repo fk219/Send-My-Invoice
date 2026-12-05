@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Client, Invoice, Profile } from '../types';
 import { formatMoney, summarizeInvoice } from '../services/invoiceMath';
-import { effectiveStatus, invoiceEmailHref, reminderEmailHref } from '../services/invoiceDelivery';
+import { effectiveStatus, invoiceEmailHref } from '../services/invoiceDelivery';
 import { api } from '../services/api';
 import { Plus, ArrowUpRight, DollarSign, Clock } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -182,13 +182,7 @@ export default function Dashboard({ invoices, clients, profile, onNewInvoice, on
                           Email
                         </a>
                         {canRemind && (
-                          <a
-                            href={reminderEmailHref(inv, client, profile)}
-                            className="text-amber-400/80 hover:text-amber-300 transition-colors"
-                            title="Open a reminder draft in your mail app"
-                          >
-                            Remind
-                          </a>
+                          <SendReminderButton invoice={inv} />
                         )}
                         <button
                           onClick={() => onEditInvoice(inv)}
@@ -268,6 +262,69 @@ function ShareInvoiceButton({ invoice }: { invoice: Invoice }) {
           : status === 'error'
             ? 'Retry'
             : 'Share'}
+    </button>
+  );
+}
+
+function SendReminderButton({ invoice }: { invoice: Invoice }) {
+  const [status, setStatus] = useState<'idle' | 'working' | 'sent' | 'error'>('idle');
+  const [message, setMessage] = useState('');
+  const lastSent = invoice.lastRemindedAt
+    ? new Date(invoice.lastRemindedAt).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      })
+    : null;
+
+  async function remind() {
+    if (status === 'working') return;
+    setStatus('working');
+    setMessage('Sending the reminder…');
+    try {
+      const result = await api.remindInvoice(invoice.id);
+      setStatus('sent');
+      setMessage(`Reminder sent to ${result.sentTo}.`);
+      window.setTimeout(() => {
+        setStatus('idle');
+        setMessage('');
+      }, 5000);
+    } catch (error) {
+      setStatus('error');
+      setMessage(error instanceof Error ? error.message : 'Could not send the reminder.');
+      window.setTimeout(() => {
+        setStatus('idle');
+        setMessage('');
+      }, 5000);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void remind()}
+      title={
+        message ||
+        (lastSent
+          ? `Last reminder sent ${lastSent}. Send another email now.`
+          : 'Send a payment reminder from Clarity')
+      }
+      className={`transition-colors ${
+        status === 'sent'
+          ? 'text-lime-300'
+          : status === 'error'
+            ? 'text-red-300'
+            : 'text-amber-400/80 hover:text-amber-300'
+      }`}
+    >
+      {status === 'working'
+        ? 'Sending…'
+        : status === 'sent'
+          ? 'Sent'
+          : status === 'error'
+            ? 'Retry'
+            : lastSent
+              ? `Remind · ${lastSent}`
+              : 'Remind'}
     </button>
   );
 }

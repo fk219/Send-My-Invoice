@@ -98,6 +98,8 @@ create table if not exists invoices (
   data jsonb not null,
   public_token text,
   public_share_created_at timestamptz,
+  last_reminded_at timestamptz,
+  reminder_count integer not null default 0,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   primary key (user_id, id),
@@ -106,6 +108,8 @@ create table if not exists invoices (
 
 alter table invoices add column if not exists public_token text;
 alter table invoices add column if not exists public_share_created_at timestamptz;
+alter table invoices add column if not exists last_reminded_at timestamptz;
+alter table invoices add column if not exists reminder_count integer not null default 0;
 create unique index if not exists invoices_public_token_idx
   on invoices(public_token) where public_token is not null;
 

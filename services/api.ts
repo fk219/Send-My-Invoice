@@ -114,6 +114,18 @@ export const api = {
     request<{ ok: true }>(`/api/invoices/${encodeURIComponent(id)}/share`, {
       method: 'DELETE',
     }),
+  remindInvoice: (id: string) =>
+    request<{
+      ok: true;
+      sentTo: string;
+      remindedAt: string;
+      reminderCount: number;
+    }>(`/api/invoices/${encodeURIComponent(id)}/remind`, { method: 'POST' }),
+  deleteAccount: (input: { password: string; confirm: 'DELETE' }) =>
+    request<{ ok: true }>('/api/account', {
+      method: 'DELETE',
+      body: JSON.stringify(input),
+    }),
   getPublicInvoice: (token: string) =>
     request<PublicInvoice>(`/api/public/invoices/${encodeURIComponent(token)}`),
 };

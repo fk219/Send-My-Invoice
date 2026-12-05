@@ -16,7 +16,7 @@ import bcrypt from "bcryptjs";
 import { Pool } from "pg";
 import { z } from "zod";
 import { attachDatabasePool } from "@vercel/functions";
-import { sendPasswordResetEmail, sendVerificationEmail } from "./email.mjs";
+import { sendInvoiceReminderEmail, sendOpsAlertEmail, sendPasswordResetEmail, sendVerificationEmail } from "./email.mjs";
 import { dbRateLimit } from "./rate-limit.mjs";
 import { summarizeInvoice } from "./invoice-total.mjs";
 
@@ -308,6 +308,21 @@ const publicInvoiceLimiter = dbRateLimit(pool, {
   message: "Too many invoice views from this connection. Try again shortly.",
 });
 
+const reminderLimiter = dbRateLimit(pool, {
+  prefix: "invoice-reminder",
+  limit: 10,
+  windowMs: 60 * 60 * 1000,
+  identify: (req) => `${req.user?.id || req.ip}:${req.params.id}`,
+  message: "This invoice has had several reminders recently. Try again later.",
+});
+
+const deleteAccountLimiter = dbRateLimit(pool, {
+  prefix: "delete-account",
+  limit: 5,
+  windowMs: 60 * 60 * 1000,
+  message: "Too many account-deletion attempts. Try again later.",
+});
+
 const TOKEN_MINUTES = { verify_email: 24 * 60, reset_password: 60 };
 
 async function issueAuthToken(userId, kind) {
@@ -498,6 +513,31 @@ app.post(
   }),
 );
 
+app.delete(
+  "/api/account",
+  requireAuth,
+  deleteAccountLimiter,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const input = parse(
+      z.object({
+        password: z.string().min(1).max(200),
+        confirm: z.literal("DELETE"),
+      }),
+      req.body,
+    );
+    const { rows } = await pool.query("select password_hash from users where id = $1", [
+      req.user.id,
+    ]);
+    if (!rows[0] || !(await bcrypt.compare(input.password, rows[0].password_hash))) {
+      throw error(401, "Password is incorrect.");
+    }
+    await pool.query("delete from users where id = $1", [req.user.id]);
+    res.clearCookie(COOKIE, { path: "/" });
+    res.json({ ok: true });
+  }),
+);
+
 /* ------------------------------------------------------------------ */
 /* Workspace                                                          */
 /* ------------------------------------------------------------------ */
@@ -513,7 +553,7 @@ app.get(
         [req.user.id],
       ),
       pool.query(
-        "select data from invoices where user_id = $1 order by created_at desc",
+        "select data, last_reminded_at, reminder_count from invoices where user_id = $1 order by created_at desc",
         [req.user.id],
       ),
     ]);
@@ -521,7 +561,11 @@ app.get(
       user: { id: req.user.id, email: req.user.email, name: req.user.name },
       profile: profile.rows[0]?.data ?? defaultProfile(req.user),
       clients: clients.rows,
-      invoices: invoices.rows.map((row) => row.data),
+      invoices: invoices.rows.map((row) => ({
+        ...row.data,
+        lastRemindedAt: row.last_reminded_at,
+        reminderCount: row.reminder_count,
+      })),
     });
   }),
 );
@@ -654,10 +698,16 @@ app.get(
   requireAuth,
   asyncRoute(async (req, res) => {
     const { rows } = await pool.query(
-      "select data from invoices where user_id = $1 order by created_at desc",
+      "select data, last_reminded_at, reminder_count from invoices where user_id = $1 order by created_at desc",
       [req.user.id],
     );
-    res.json({ invoices: rows.map((row) => row.data) });
+    res.json({
+      invoices: rows.map((row) => ({
+        ...row.data,
+        lastRemindedAt: row.last_reminded_at,
+        reminderCount: row.reminder_count,
+      })),
+    });
   }),
 );
 
@@ -832,9 +882,94 @@ app.get(
   }),
 );
 
+app.post(
+  "/api/invoices/:id/remind",
+  requireAuth,
+  reminderLimiter,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const { rows } = await pool.query(
+      `select i.id, i.data, i.public_token, i.reminder_count,
+              c.email as client_email, c.name as client_name,
+              p.data as profile
+       from invoices i
+       left join clients c on c.id = i.client_id and c.user_id = i.user_id
+       left join profiles p on p.user_id = i.user_id
+       where i.id = $1 and i.user_id = $2
+       limit 1`,
+      [req.params.id, req.user.id],
+    );
+    if (!rows[0]) throw error(404, "Invoice not found.");
+    const row = rows[0];
+    if (!row.client_email) throw error(400, "Add an email address to this client first.");
+
+    let token = row.public_token;
+    if (!token) {
+      token = randomToken();
+      await pool.query(
+        `update invoices
+         set public_token=$3, public_share_created_at=now(), updated_at=now()
+         where id=$1 and user_id=$2`,
+        [req.params.id, req.user.id, token],
+      );
+    }
+
+    const delivery = await sendInvoiceReminderEmail(row.client_email, row.client_name, {
+      invoice: row.data,
+      number: row.data?.number || "invoice",
+      dueDate: row.data?.dueDate || "",
+      currency: row.data?.currency || "USD",
+      businessName: row.profile?.name || "Clarity",
+      url: `${APP_URL}/i/${token}`,
+    });
+    if (delivery.skipped) {
+      throw error(503, "Email is not configured on this deployment.");
+    }
+    if (delivery.delivered === false) {
+      throw error(502, "The email provider did not accept the reminder. Try again.");
+    }
+
+    const updated = await pool.query(
+      `update invoices
+       set last_reminded_at=now(), reminder_count=reminder_count + 1, updated_at=now()
+       where id=$1 and user_id=$2
+       returning last_reminded_at, reminder_count`,
+      [req.params.id, req.user.id],
+    );
+
+    res.json({
+      ok: true,
+      sentTo: row.client_email,
+      remindedAt: updated.rows[0].last_reminded_at,
+      reminderCount: updated.rows[0].reminder_count,
+    });
+  }),
+);
+
 /* ------------------------------------------------------------------ */
 /* Health, static host, errors                                        */
 /* ------------------------------------------------------------------ */
+
+app.get(
+  "/api/cron/heartbeat",
+  asyncRoute(async (req, res) => {
+    const secret = process.env.CRON_SECRET;
+    if (secret && req.get("authorization") !== `Bearer ${secret}`) {
+      throw error(401, "Unauthorized.");
+    }
+    try {
+      await pool.query("select 1");
+      res.json({ ok: true, service: "clarity-invoice", at: new Date().toISOString() });
+    } catch (healthError) {
+      console.error(healthError);
+      await sendOpsAlertEmail(
+        "Database health check failed",
+        `The scheduled heartbeat could not reach Postgres at ${new Date().toISOString()}.\n\n${healthError?.message || healthError}`,
+      );
+      res.status(503).json({ ok: false, service: "clarity-invoice" });
+    }
+  }),
+);
 
 app.get(
   "/api/health",

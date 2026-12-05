@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Profile } from '../types';
-import { Save, CreditCard, Hash, Globe, Sparkles, Type, Palette, Layout, AlertCircle, Upload } from 'lucide-react';
+import { CreditCard, Hash, Globe, Sparkles, Type, Palette, Layout, AlertCircle, Upload, Trash2 } from 'lucide-react';
 import { analyzeBrandColors, getGeminiKey, setGeminiKey } from '../services/geminiService';
+import { api } from '../services/api';
 import { GOOGLE_FONTS } from '../constants';
 
 interface SettingsProps {
@@ -15,6 +16,11 @@ export default function Settings({ profile, setProfile }: SettingsProps) {
    const [analysisError, setAnalysisError] = useState<string | null>(null);
    const [geminiKey, setGeminiKeyState] = useState(() => getGeminiKey());
    const [keySaved, setKeySaved] = useState(false);
+   const [deletePassword, setDeletePassword] = useState('');
+   const [deleteConfirm, setDeleteConfirm] = useState('');
+   const [deleteBusy, setDeleteBusy] = useState(false);
+   const [deleteError, setDeleteError] = useState<string | null>(null);
+   const [deleteDone, setDeleteDone] = useState(false);
 
    const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
       setProfile({ ...profile, [e.target.name]: e.target.value });
@@ -44,6 +50,21 @@ export default function Settings({ profile, setProfile }: SettingsProps) {
       { label: 'Compact (INV001)', value: 'INV{NNNN}' },
       { label: 'Dated (202410-001)', value: '{YYYY}{MM}-{NNNN}' },
    ];
+
+   const handleDeleteAccount = async () => {
+      if (deleteConfirm !== 'DELETE' || !deletePassword || deleteBusy) return;
+      setDeleteBusy(true);
+      setDeleteError(null);
+      try {
+         await api.deleteAccount({ password: deletePassword, confirm: 'DELETE' });
+         setDeleteDone(true);
+         window.setTimeout(() => window.location.assign('/'), 1200);
+      } catch (error) {
+         setDeleteError(error instanceof Error ? error.message : 'Could not delete the account.');
+      } finally {
+         setDeleteBusy(false);
+      }
+   };
 
    return (
       <div className="p-8 max-w-4xl mx-auto pb-24">
@@ -297,18 +318,81 @@ export default function Settings({ profile, setProfile }: SettingsProps) {
                      </button>
                   </div>
                   <p className="text-[11px] text-amber-300/90">
-                     Local-only prototype: invoices, clients and this key live in localStorage. Export a
-                     backup from the sidebar before clearing your browser data.
+                     Stored only in this browser. Invoices, clients and your business profile are saved
+                     to your Clarity account; export a JSON backup before clearing browser data.
                   </p>
                </div>
             </section>
 
-            <div className="flex justify-end pt-4">
-               <button className="flex items-center gap-2 bg-lime-400 text-slate-950 px-8 py-3 rounded-xl hover:bg-lime-300 transition-all shadow-[0_0_20px_rgba(132,204,22,0.3)] hover:shadow-[0_0_30px_rgba(132,204,22,0.5)] font-medium tracking-wide hover:scale-105 active:scale-95">
-                  <Save size={18} />
-                  Save Settings
-               </button>
-            </div>
+            <section className="bg-red-500/[0.04] rounded-2xl border border-red-400/20 overflow-hidden">
+               <div className="p-6 border-b border-red-400/15 flex items-center gap-3 bg-red-400/[0.04]">
+                  <div className="p-2 rounded-lg bg-red-400/10 text-red-300">
+                     <Trash2 size={20} />
+                  </div>
+                  <h2 className="font-semibold text-white tracking-wide">Danger zone</h2>
+               </div>
+               <div className="p-8 space-y-5">
+                  <div>
+                     <h3 className="text-sm font-semibold text-white">Delete this account</h3>
+                     <p className="mt-2 max-w-2xl text-xs leading-relaxed text-slate-400">
+                        This permanently deletes your profile, clients, invoices, sessions and public
+                        invoice links. Export a JSON backup first. This cannot be undone.
+                     </p>
+                  </div>
+
+                  {deleteDone ? (
+                     <div role="status" className="rounded-xl border border-lime-400/20 bg-lime-400/10 px-4 py-3 text-sm text-lime-200">
+                        Account deleted. Returning to Clarity…
+                     </div>
+                  ) : (
+                     <>
+                        <div className="grid gap-4 sm:grid-cols-2">
+                           <label className="block">
+                              <span className="text-[11px] uppercase tracking-wider text-slate-500">Current password</span>
+                              <input
+                                 type="password"
+                                 autoComplete="current-password"
+                                 value={deletePassword}
+                                 onChange={(event) => setDeletePassword(event.target.value)}
+                                 className="mt-2 w-full rounded-xl border border-white/10 bg-black/20 p-3 text-sm text-white outline-none focus:border-red-400/60 placeholder:text-slate-600"
+                                 placeholder="Confirm with your password"
+                              />
+                           </label>
+                           <label className="block">
+                              <span className="text-[11px] uppercase tracking-wider text-slate-500">Type DELETE to confirm</span>
+                              <input
+                                 value={deleteConfirm}
+                                 onChange={(event) => setDeleteConfirm(event.target.value)}
+                                 className="mt-2 w-full rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-mono text-white outline-none focus:border-red-400/60 placeholder:text-slate-600"
+                                 placeholder="DELETE"
+                                 autoComplete="off"
+                              />
+                           </label>
+                        </div>
+
+                        {deleteError && (
+                           <div role="alert" className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300">
+                              {deleteError}
+                           </div>
+                        )}
+
+                        <button
+                           type="button"
+                           onClick={() => void handleDeleteAccount()}
+                           disabled={deleteConfirm !== 'DELETE' || !deletePassword || deleteBusy}
+                           className="inline-flex items-center gap-2 rounded-xl border border-red-400/30 bg-red-400/10 px-5 py-3 text-sm font-medium text-red-200 transition-colors hover:bg-red-400/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                           <Trash2 size={16} />
+                           {deleteBusy ? 'Deleting…' : 'Delete account'}
+                        </button>
+                     </>
+                  )}
+               </div>
+            </section>
+
+            <p className="border-t border-white/5 pt-4 text-right text-[11px] text-slate-500">
+               Changes save automatically.
+            </p>
 
          </div>
       </div>
