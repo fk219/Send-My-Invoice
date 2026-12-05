@@ -47,7 +47,9 @@ npm run dev          # Vite UI
 |---|---|---|
 | `DATABASE_URL` | yes | Pooled Neon connection used by the app |
 | `DATABASE_URL_UNPOOLED` | for schema changes | Direct Neon connection for `db:init` |
-| `APP_URL` | yes | Public origin used for cookies and same-origin checks |
+| `APP_URL` | yes | Public origin used for cookies, same-origin checks and share links |
+| `RESEND_API_KEY` | for email | Resend sending key scoped to the verified domain |
+| `EMAIL_FROM` | for email | Sender, e.g. `Clarity <no-reply@fkodelabs.com>` |
 | `PORT` | no | Local API port, default `8787` |
 | `NODE_ENV` | no | `production` enables secure cookies on HTTPS |
 
@@ -87,34 +89,40 @@ redeploy so session cookies use the correct origin.
 ## What is included
 
 - Email/password signup and login, secure cookie sessions, sign out.
+- Email verification and password reset through Resend, with single-use hashed tokens and session revocation.
 - Per-user clients and invoices; no cross-account reads.
 - Client create/edit/delete.
 - Invoice create/edit, status lifecycle, duplicate-number protection.
 - Server-side invoice totals for list/reporting.
 - Dashboard, templates, live preview, PDF export.
+- **Public invoice portal:** create a read-only `/i/<token>` link, copy it from the dashboard, print or save it as PDF; the link can be revoked.
 - Email and reminder drafts through the user's mail client.
 - JSON snapshot export.
+- Postgres-backed rate limits shared across serverless instances.
+- CSP, HSTS, nosniff, frame denial and clean legal/auth URLs.
 
 ## Deliberate limitations
 
 - **No billing/subscription checkout yet.** Signup is open; pricing/payment can
   be added later without changing the data model.
-- **No transactional email provider yet.** “Email” and “Remind” open a
-  pre-filled mail draft; the PDF is downloaded and attached manually.
-- **No password reset / email verification yet.** Add a transactional email
-  provider before opening self-serve signups to unknown users.
-- **No public invoice portal.** Invoices are private to the account.
+- **Invoice delivery is still a mail draft.** Clarity sends verification/reset
+  email itself, but the invoice PDF is attached manually from the user's mail
+  client; provider-delivered invoice email with open tracking is not built.
 - **No team workspaces yet.** One account owns its data.
-- **In-memory rate limiting.** Vercel function instances do not share memory.
-  Use a shared store (for example Upstash) before high-traffic public launch.
+- **No recurring invoices or client reminders with delivery tracking yet.**
+- **No self-serve account deletion UI.** Deletion is handled through the support
+  address and the documented SQL path.
 
 ## Security notes
 
 - Passwords are bcrypt-hashed with cost 12.
 - Session tokens are random, stored only as SHA-256 hashes, HttpOnly,
   SameSite=Lax, Secure when `APP_URL` is HTTPS.
+- Password reset revokes every session.
 - State-changing API calls check the request origin.
-- Auth endpoints are rate-limited per function instance.
-- Helmet is enabled; CSP is intentionally disabled for the current inline-style
-  UI and should be tightened before a public launch.
+- Auth and public-invoice endpoints use a Postgres-backed fixed-window rate
+  limiter shared by every function instance.
+- Helmet sets CSP, HSTS, nosniff, frame denial and a strict referrer policy.
+- Public invoice links are bearer tokens; `/i/*` is `noindex`, `no-store` and
+  `no-referrer`.
 - Never commit `.env` or real database URLs.
