@@ -455,6 +455,13 @@ const deleteAccountLimiter = dbRateLimit(pool, {
   message: "Too many account-deletion attempts. Try again later.",
 });
 
+const teamInviteLimiter = dbRateLimit(pool, {
+  prefix: "team-invite",
+  limit: 20,
+  windowMs: 60 * 60 * 1000,
+  message: "Too many invitations from this account. Try again later.",
+});
+
 const TOKEN_MINUTES = { verify_email: 24 * 60, reset_password: 60 };
 
 async function issueAuthToken(userId, kind) {
@@ -803,6 +810,7 @@ app.post(
   "/api/team/invite",
   requireAuth,
   requireOwner,
+  teamInviteLimiter,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const input = parse(TeamInviteInput, req.body);
