@@ -121,6 +121,7 @@ redeploy so session cookies use the correct origin.
 - **Recurring invoices create drafts, not sent mail.** The daily job creates the next draft; the user reviews and sends it.
 - **Open tracking depends on the Resend domain setting.** Clarity displays whatever Resend reports; if open tracking is disabled on the sending domain, the status stops at delivered.
 - **Automatic reminders are workspace-wide.** There is no per-invoice pause yet; deleting the invoice or marking it paid stops the schedule.
+- **Automatic reminders run once daily at 08:00 UTC.** An invoice created later on its due date may miss the on-the-day offset; send a manual reminder or rely on a later offset.
 
 ## Security notes
 
