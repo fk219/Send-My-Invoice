@@ -1642,6 +1642,80 @@ app.post(
   }),
 );
 
+app.patch(
+  "/api/invoices/:id/auto-remind",
+  requireAuth,
+  requireEditor,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean") throw error(400, "enabled must be true or false.");
+    const { rows } = await pool.query(
+      `update invoices
+       set data = jsonb_set(data, '{autoRemind}', to_jsonb($3::boolean)), updated_at=now()
+       where id=$1 and user_id=$2
+       returning data`,
+      [req.params.id, workspaceId(req), enabled],
+    );
+    if (!rows[0]) throw error(404, "Invoice not found.");
+    res.json({ autoRemind: enabled });
+  }),
+);
+
+app.get(
+  "/api/invoices/:id/reminders",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const ownerId = workspaceId(req);
+    const invoice = await pool.query("select 1 from invoices where id=$1 and user_id=$2", [
+      req.params.id,
+      ownerId,
+    ]);
+    if (!invoice.rowCount) throw error(404, "Invoice not found.");
+
+    const [reminders, events] = await Promise.all([
+      pool.query(
+        `select id, kind, offset_days, sent_at, status, last_event, last_event_at, resend_id
+         from invoice_reminders
+         where user_id=$1 and invoice_id=$2
+         order by sent_at desc
+         limit 100`,
+        [ownerId, req.params.id],
+      ),
+      pool.query(
+        `select id, resend_id, type, created_at
+         from email_events
+         where user_id=$1 and invoice_id=$2
+         order by created_at asc
+         limit 500`,
+        [ownerId, req.params.id],
+      ),
+    ]);
+
+    const byResend = new Map();
+    for (const event of events.rows) {
+      if (!event.resend_id) continue;
+      const list = byResend.get(event.resend_id) || [];
+      list.push({ id: event.id, type: event.type, createdAt: event.created_at });
+      byResend.set(event.resend_id, list);
+    }
+
+    res.json({
+      reminders: reminders.rows.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        offsetDays: row.offset_days,
+        sentAt: row.sent_at,
+        status: row.status,
+        lastEvent: row.last_event,
+        lastEventAt: row.last_event_at,
+        resendId: row.resend_id,
+        events: row.resend_id ? byResend.get(row.resend_id) || [] : [],
+      })),
+    });
+  }),
+);
+
 /* ------------------------------------------------------------------ */
 /* Health, static host, errors                                        */
 /* ------------------------------------------------------------------ */
@@ -1820,6 +1894,7 @@ app.get(
              and i.status in ('sent', 'partial', 'overdue')
              and i.balance_cents > 0
              and coalesce(c.email, '') <> ''
+             and i.data->>'autoRemind' is distinct from 'false'
              and i.due_date + $2::int = $3::date
              and not exists (
                select 1 from invoice_reminders r

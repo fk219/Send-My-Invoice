@@ -2,8 +2,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Client, Invoice, InvoiceRecurrence, Profile, RecurrenceFrequency } from '../types';
 import { formatMoney, summarizeInvoice } from '../services/invoiceMath';
 import { effectiveStatus, invoiceEmailHref } from '../services/invoiceDelivery';
-import { api } from '../services/api';
-import { Plus, ArrowUpRight, DollarSign, Clock, Repeat2, X, MailCheck } from 'lucide-react';
+import { api, type ReminderHistory } from '../services/api';
+import {
+  Plus,
+  ArrowUpRight,
+  DollarSign,
+  Clock,
+  Repeat2,
+  X,
+  MailCheck,
+  BellOff,
+  History,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 function reminderStatusLabel(status?: string | null) {
@@ -12,6 +24,34 @@ function reminderStatusLabel(status?: string | null) {
   if (key === 'delivery_delayed') return 'delayed';
   if (key === 'complained') return 'marked spam';
   return key;
+}
+
+function reminderOffsetLabel(offset?: number | null) {
+  if (offset === null || offset === undefined) return 'Manual';
+  if (offset === 0) return 'On the due date';
+  return offset < 0 ? `${Math.abs(offset)} days before` : `${offset} days after`;
+}
+
+function formatReminderDate(value?: string | null) {
+  if (!value) return '';
+  return new Date(value).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function reminderStatusTone(status?: string | null) {
+  const key = (status || '').replace(/^email\./, '');
+  if (key === 'delivered' || key === 'opened' || key === 'clicked' || key === 'sent') {
+    return 'border-lime-400/20 bg-lime-400/5 text-lime-300';
+  }
+  if (key === 'bounced' || key === 'complained' || key === 'failed') {
+    return 'border-red-400/20 bg-red-400/10 text-red-300';
+  }
+  if (key === 'delivery_delayed') return 'border-amber-400/20 bg-amber-400/10 text-amber-300';
+  return 'border-white/10 bg-white/5 text-slate-400';
 }
 
 interface DashboardProps {
@@ -35,6 +75,7 @@ export default function Dashboard({
 }: DashboardProps) {
   const currency = profile.currency || 'USD';
   const [recurrenceFor, setRecurrenceFor] = useState<Invoice | null>(null);
+  const [historyFor, setHistoryFor] = useState<Invoice | null>(null);
 
   const stats = useMemo(() => {
     let totalRevenue = 0;
@@ -194,10 +235,22 @@ export default function Dashboard({
                         </div>
                       ) : null}
                       {inv.reminderCount ? (
-                        <div className="mt-1 flex items-center gap-1 text-[9px] uppercase tracking-wider text-slate-500">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryFor(inv)}
+                          className="mt-1 flex items-center gap-1 text-[9px] uppercase tracking-wider text-slate-500 transition-colors hover:text-lime-300"
+                          aria-label="View reminder history"
+                          title="View reminder history"
+                        >
                           <MailCheck size={10} aria-hidden="true" />
                           {inv.reminderCount} reminder{inv.reminderCount === 1 ? '' : 's'} ·{' '}
                           {reminderStatusLabel(inv.reminderStatus)}
+                        </button>
+                      ) : null}
+                      {inv.autoRemind === false ? (
+                        <div className="mt-1 flex items-center gap-1 text-[9px] uppercase tracking-wider text-amber-400/80">
+                          <BellOff size={10} aria-hidden="true" />
+                          auto reminders paused
                         </div>
                       ) : null}
                     </td>
@@ -226,6 +279,9 @@ export default function Dashboard({
                         {canEdit && canRemind && (
                           <SendReminderButton invoice={inv} onSent={onRecurrenceChanged} />
                         )}
+                        {canEdit && profile.autoReminders ? (
+                          <AutoRemindButton invoice={inv} onChanged={onRecurrenceChanged} />
+                        ) : null}
                         {canEdit && (
                           <>
                             <button
@@ -265,6 +321,14 @@ export default function Dashboard({
           invoice={recurrenceFor}
           onClose={() => setRecurrenceFor(null)}
           onSaved={onRecurrenceChanged}
+        />
+      ) : null}
+
+      {historyFor ? (
+        <ReminderHistoryDialog
+          invoice={historyFor}
+          onClose={() => setHistoryFor(null)}
+          onChanged={onRecurrenceChanged}
         />
       ) : null}
     </div>
@@ -564,6 +628,246 @@ function SendReminderButton({
               ? `Remind · ${lastSent}`
               : 'Remind'}
     </button>
+  );
+}
+
+function AutoRemindButton({
+  invoice,
+  onChanged,
+}: {
+  invoice: Invoice;
+  onChanged?: () => void | Promise<void>;
+}) {
+  const paused = invoice.autoRemind === false;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setInvoiceAutoRemind(invoice.id, paused);
+      await onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update automatic reminders.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void toggle()}
+      disabled={busy}
+      title={
+        error ||
+        (paused
+          ? 'Resume automatic reminders for this invoice'
+          : 'Pause automatic reminders for this invoice')
+      }
+      className={`transition-colors disabled:opacity-50 ${
+        paused ? 'text-amber-300/90 hover:text-amber-200' : 'text-slate-500 hover:text-lime-300'
+      }`}
+    >
+      {busy ? 'Saving…' : error ? 'Retry' : paused ? 'Resume auto' : 'Pause auto'}
+    </button>
+  );
+}
+
+function ReminderHistoryDialog({
+  invoice,
+  onClose,
+  onChanged,
+}: {
+  invoice: Invoice;
+  onClose: () => void;
+  onChanged?: () => void | Promise<void>;
+}) {
+  const [history, setHistory] = useState<ReminderHistory | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      setHistory(await api.getReminderHistory(invoice.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load reminder history.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, [invoice.id]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  async function refresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setError(null);
+    try {
+      await api.refreshReminderStatus(invoice.id);
+      await load();
+      await onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh the delivery status.');
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reminder-history-title"
+      onMouseDown={onClose}
+    >
+      <div
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/10 bg-slate-900 shadow-2xl"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-white/5 p-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-lime-400/20 bg-lime-400/10 text-lime-300">
+              <History size={17} />
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.14em] text-slate-500">
+                Reminder history
+              </p>
+              <h3
+                id="reminder-history-title"
+                className="mt-1 font-display text-lg font-semibold tracking-wide text-white"
+              >
+                {invoice.number}
+              </h3>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/5 hover:text-white"
+            aria-label="Close"
+            autoFocus
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-b border-white/5 px-6 py-3">
+          <p className="text-[11px] text-slate-500">
+            Status updates automatically from Resend.
+          </p>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            disabled={refreshing}
+            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-slate-300 transition-colors hover:bg-white/5 disabled:opacity-50"
+          >
+            <RefreshCw size={11} className={refreshing ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6">
+          {error ? (
+            <div
+              role="alert"
+              className="mb-4 flex items-start gap-2 rounded-xl border border-red-400/20 bg-red-400/10 px-3 py-2.5 text-xs text-red-300"
+            >
+              <span className="flex-1">{error}</span>
+              <button type="button" onClick={() => void load()} className="underline">
+                Retry
+              </button>
+            </div>
+          ) : null}
+
+          {loading ? (
+            <div className="flex items-center gap-2 py-8 text-sm text-slate-400">
+              <Loader2 size={15} className="animate-spin" /> Loading reminders…
+            </div>
+          ) : history && history.reminders.length ? (
+            <ul className="space-y-3">
+              {history.reminders.map((reminder) => {
+                const status = reminder.lastEvent || reminder.status;
+                return (
+                  <li
+                    key={reminder.id}
+                    className="rounded-xl border border-white/10 bg-white/[0.02] p-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {reminder.kind === 'auto'
+                            ? `Automatic · ${reminderOffsetLabel(reminder.offsetDays)}`
+                            : 'Manual reminder'}
+                        </p>
+                        <p className="mt-0.5 text-[10px] text-slate-500">
+                          {formatReminderDate(reminder.sentAt)}
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full border px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider ${reminderStatusTone(status)}`}
+                      >
+                        {reminderStatusLabel(status)}
+                      </span>
+                    </div>
+
+                    {reminder.events.length ? (
+                      <ol className="mt-3 space-y-1.5 border-l border-white/10 pl-3">
+                        {reminder.events.map((event) => (
+                          <li key={event.id} className="flex items-center justify-between gap-3">
+                            <span className="text-[11px] capitalize text-slate-300">
+                              {reminderStatusLabel(event.type)}
+                            </span>
+                            <time className="text-[10px] text-slate-600">
+                              {formatReminderDate(event.createdAt)}
+                            </time>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : (
+                      <p className="mt-3 text-[11px] text-slate-500">
+                        Waiting for the next Resend event.
+                      </p>
+                    )}
+
+                    {reminder.resendId ? (
+                      <p className="mt-3 truncate font-mono text-[9px] text-slate-600">
+                        Resend {reminder.resendId}
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="rounded-xl border border-dashed border-white/10 px-5 py-8 text-center">
+              <MailCheck size={20} className="mx-auto text-slate-600" />
+              <p className="mt-3 text-sm text-slate-400">No reminders sent for this invoice yet.</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Manual and automatic reminders will appear here with their delivery events.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 

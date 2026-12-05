@@ -106,6 +106,7 @@ export interface Invoice {
   lastRemindedAt?: string | null;
   reminderCount?: number;
   reminderStatus?: string | null;
+  autoRemind?: boolean;
 
   // Recurring schedule (populated by the API)
   recurrence?: InvoiceRecurrence | null;

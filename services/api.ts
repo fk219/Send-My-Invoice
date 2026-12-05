@@ -17,6 +17,28 @@ export type WorkspaceInfo = {
   businessName: string;
 };
 
+export type ReminderEvent = {
+  id: string;
+  type: string;
+  createdAt: string;
+};
+
+export type ReminderRecord = {
+  id: string;
+  kind: 'manual' | 'auto';
+  offsetDays: number | null;
+  sentAt: string;
+  status: string;
+  lastEvent: string | null;
+  lastEventAt: string | null;
+  resendId: string | null;
+  events: ReminderEvent[];
+};
+
+export type ReminderHistory = {
+  reminders: ReminderRecord[];
+};
+
 export type TeamMember = {
   id: string;
   email: string;
@@ -183,6 +205,13 @@ export const api = {
     request<{ status: string | null }>(
       `/api/invoices/${encodeURIComponent(id)}/reminder-status`,
       { method: 'POST' },
+    ),
+  getReminderHistory: (id: string) =>
+    request<ReminderHistory>(`/api/invoices/${encodeURIComponent(id)}/reminders`),
+  setInvoiceAutoRemind: (id: string, enabled: boolean) =>
+    request<{ autoRemind: boolean }>(
+      `/api/invoices/${encodeURIComponent(id)}/auto-remind`,
+      { method: 'PATCH', body: JSON.stringify({ enabled }) },
     ),
   saveRecurrence: (id: string, input: { frequency: RecurrenceFrequency; startDate: string }) =>
     request<{ recurrence: InvoiceRecurrence }>(
