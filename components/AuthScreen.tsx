@@ -7,15 +7,19 @@ type Mode = 'login' | 'signup' | 'forgot';
 export default function AuthScreen({
   onAuthenticated,
   initialMode = 'login',
+  initialEmail = '',
+  banner,
   onBack,
 }: {
   onAuthenticated: (user: AuthUser) => void;
   initialMode?: Mode;
+  initialEmail?: string;
+  banner?: React.ReactNode;
   onBack?: () => void;
 }) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +85,8 @@ export default function AuthScreen({
         <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-8 backdrop-blur-xl shadow-2xl">
           <h1 className="text-2xl font-display font-semibold tracking-wide">{heading}</h1>
           <p className="text-sm text-slate-400 mt-2">{subcopy}</p>
+
+          {banner ? <div className="mt-5">{banner}</div> : null}
 
           {error && (
             <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-sm text-red-300">

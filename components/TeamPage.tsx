@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Check,
   Clock,
+  Copy,
   Crown,
   Loader2,
   LogOut,
@@ -12,7 +13,13 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { api, type TeamMember, type WorkspaceInfo, type WorkspaceRole } from '../services/api';
+import {
+  api,
+  type PendingInvite,
+  type TeamMember,
+  type WorkspaceInfo,
+  type WorkspaceRole,
+} from '../services/api';
 
 const ROLE_COPY: Record<WorkspaceRole, { label: string; detail: string }> = {
   owner: { label: 'Owner', detail: 'Billing, brand, team and every invoice.' },
@@ -30,6 +37,7 @@ export default function TeamPage({
   onChanged: () => Promise<void>;
 }) {
   const [members, setMembers] = useState<TeamMember[]>([]);
+  const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [owner, setOwner] = useState<{ id: string; email: string; name: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +45,8 @@ export default function TeamPage({
   const [inviteRole, setInviteRole] = useState<'editor' | 'viewer'>('editor');
   const [inviting, setInviting] = useState(false);
   const [inviteResult, setInviteResult] = useState<string | null>(null);
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [busyMember, setBusyMember] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
 
@@ -49,6 +59,7 @@ export default function TeamPage({
     try {
       const data = await api.getTeam();
       setMembers(data.members);
+      setInvites(data.invites);
       setOwner(data.owner);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load the team.');
@@ -67,18 +78,36 @@ export default function TeamPage({
     setInviting(true);
     setError(null);
     setInviteResult(null);
+    setInviteLink(null);
+    setCopied(false);
     try {
       const result = await api.inviteTeamMember({
         email: inviteEmail.trim(),
         role: inviteRole,
       });
-      setMembers((current) => [...current, result.member]);
+      if (result.pending && result.invite) {
+        setInvites((current) => [
+          ...current.filter((row) => row.email.toLowerCase() !== result.invite!.email.toLowerCase()),
+          result.invite!,
+        ]);
+        setInviteResult(
+          result.emailed
+            ? `Invitation emailed to ${result.invite.email}. It expires in seven days.`
+            : `Invitation created for ${result.invite.email}. The email could not be sent — copy the link below.`,
+        );
+        setInviteLink(result.url ?? null);
+      } else if (result.member) {
+        setMembers((current) => [...current, result.member!]);
+        setInvites((current) =>
+          current.filter((row) => row.email.toLowerCase() !== result.member!.email.toLowerCase()),
+        );
+        setInviteResult(
+          result.emailed
+            ? `${result.member.name || result.member.email} was added and notified by email.`
+            : `${result.member.name || result.member.email} was added. The notification email could not be sent.`,
+        );
+      }
       setInviteEmail('');
-      setInviteResult(
-        result.emailed
-          ? `${result.member.name || result.member.email} was added and notified by email.`
-          : `${result.member.name || result.member.email} was added. The notification email could not be sent.`,
-      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add that person.');
     } finally {
@@ -118,6 +147,30 @@ export default function TeamPage({
       setError(err instanceof Error ? err.message : 'Could not remove that person.');
     } finally {
       setBusyMember(null);
+    }
+  }
+
+  async function revokeInvite(invite: PendingInvite) {
+    if (busyMember || !window.confirm(`Revoke the invitation for ${invite.email}?`)) return;
+    setBusyMember(invite.id);
+    setError(null);
+    try {
+      await api.revokeTeamInvite(invite.id);
+      setInvites((current) => current.filter((row) => row.id !== invite.id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not revoke that invitation.');
+    } finally {
+      setBusyMember(null);
+    }
+  }
+
+  async function copyInviteLink() {
+    if (!inviteLink) return;
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setCopied(true);
+    } catch {
+      window.prompt('Copy this invitation link', inviteLink);
     }
   }
 
@@ -173,7 +226,8 @@ export default function TeamPage({
 
           <div className="p-6">
             <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.14em] text-slate-500">
-              <Users size={13} /> {members.length + 1} {members.length === 0 ? 'person' : 'people'}
+              <Users size={13} /> {members.length + 1} {members.length === 0 ? 'member' : 'members'}
+              {invites.length > 0 ? <span>· {invites.length} pending</span> : null}
             </div>
 
             {loading ? (
@@ -244,13 +298,50 @@ export default function TeamPage({
                     )}
                   </li>
                 ))}
+
+                {invites.map((invite) => (
+                  <li key={invite.id} className="flex flex-wrap items-center gap-3 py-4">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full border border-amber-400/20 bg-amber-400/10 text-amber-300">
+                      <Mail size={14} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-white">{invite.email}</p>
+                      <p className="truncate text-xs text-slate-500">
+                        Invitation · {invite.role} · expires{' '}
+                        {invite.expires_at
+                          ? new Date(invite.expires_at).toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                            })
+                          : 'in seven days'}
+                      </p>
+                    </div>
+                    <span className="rounded-full border border-amber-400/20 bg-amber-400/5 px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-amber-300">
+                      Pending
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void revokeInvite(invite)}
+                      disabled={busyMember === invite.id}
+                      className="rounded-lg border border-red-400/20 bg-red-400/10 p-1.5 text-red-300 transition-colors hover:bg-red-400/20 disabled:opacity-50"
+                      aria-label={`Revoke invitation for ${invite.email}`}
+                      title="Revoke invitation"
+                    >
+                      {busyMember === invite.id ? (
+                        <Loader2 size={13} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={13} />
+                      )}
+                    </button>
+                  </li>
+                ))}
               </ul>
             )}
 
-            {!loading && members.length === 0 ? (
+            {!loading && members.length === 0 && invites.length === 0 ? (
               <p className="mt-4 rounded-xl border border-dashed border-white/10 px-4 py-5 text-xs leading-relaxed text-slate-500">
                 {isOwner
-                  ? 'No teammates yet. Add someone who already has a Clarity account and choose what they can do.'
+                  ? 'No teammates yet. Invite an editor or viewer by email and choose what they can do.'
                   : 'You are the only teammate in this workspace right now.'}
               </p>
             ) : null}
@@ -277,7 +368,8 @@ export default function TeamPage({
                 </h2>
               </div>
               <p className="mt-1 text-xs text-slate-500">
-                They need an existing Clarity account. We email them a note with the workspace name.
+                We email a join link. If they already have a Clarity account, they are added
+                immediately.
               </p>
             </div>
             <form onSubmit={invite} className="grid gap-3 p-6 sm:grid-cols-[1fr_150px_auto]">
@@ -316,9 +408,20 @@ export default function TeamPage({
               </button>
             </form>
             {inviteResult ? (
-              <div className="mx-6 mb-6 flex items-start gap-2 rounded-xl border border-lime-400/20 bg-lime-400/5 px-3 py-2.5 text-xs text-lime-200">
-                <Check size={14} className="mt-0.5 shrink-0" />
-                <span>{inviteResult}</span>
+              <div className="mx-6 mb-6 rounded-xl border border-lime-400/20 bg-lime-400/5 px-3 py-2.5 text-xs text-lime-200">
+                <div className="flex items-start gap-2">
+                  <Check size={14} className="mt-0.5 shrink-0" />
+                  <span className="flex-1">{inviteResult}</span>
+                  {inviteLink ? (
+                    <button
+                      type="button"
+                      onClick={() => void copyInviteLink()}
+                      className="flex shrink-0 items-center gap-1 rounded-lg border border-lime-300/30 px-2 py-1 text-[10px] font-medium text-lime-100 transition-colors hover:bg-lime-300/10"
+                    >
+                      <Copy size={11} /> {copied ? 'Copied' : 'Copy link'}
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : null}
           </section>

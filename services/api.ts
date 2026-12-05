@@ -25,10 +25,35 @@ export type TeamMember = {
   created_at?: string;
 };
 
+export type PendingInvite = {
+  id: string;
+  email: string;
+  role: Exclude<WorkspaceRole, 'owner'>;
+  expires_at?: string;
+  created_at?: string;
+};
+
+export type InviteResult = {
+  pending: boolean;
+  member?: TeamMember;
+  invite?: PendingInvite;
+  url?: string;
+  emailed: boolean;
+};
+
+export type InviteInfo = {
+  email: string;
+  role: Exclude<WorkspaceRole, 'owner'>;
+  expiresAt: string;
+  ownerName: string;
+  workspaceName: string;
+};
+
 export type TeamResponse = {
   workspace: { ownerId: string; role: WorkspaceRole };
   owner: { id: string; email: string; name: string } | null;
   members: TeamMember[];
+  invites: PendingInvite[];
 };
 
 export type Bootstrap = {
@@ -168,9 +193,20 @@ export const api = {
     }),
   getTeam: () => request<TeamResponse>('/api/team'),
   inviteTeamMember: (input: { email: string; role: 'editor' | 'viewer' }) =>
-    request<{ member: TeamMember; emailed: boolean }>('/api/team/invite', {
+    request<InviteResult>('/api/team/invite', {
       method: 'POST',
       body: JSON.stringify(input),
+    }),
+  revokeTeamInvite: (id: string) =>
+    request<{ ok: true }>(`/api/team/invites/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getInvite: (token: string) =>
+    request<{ invite: InviteInfo }>(`/api/team/invite/${encodeURIComponent(token)}`),
+  acceptInvite: (token: string) =>
+    request<{ workspace: { ownerId: string; role: WorkspaceRole } }>('/api/team/accept', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
     }),
   updateTeamMember: (id: string, role: 'editor' | 'viewer') =>
     request<{ member: { id: string; role: 'editor' | 'viewer' } }>(

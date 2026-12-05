@@ -164,20 +164,40 @@ export async function sendInvoiceReminderEmail(to, clientName, details) {
   });
 }
 
-export async function sendWorkspaceInviteEmail(to, memberName, ownerName, role) {
-  const link = `${APP_URL}/`;
+export async function sendWorkspaceInviteEmail(
+  to,
+  memberName,
+  ownerName,
+  role,
+  { pending = false, url } = {},
+) {
+  const link = url || `${APP_URL}/`;
+  const greeting = memberName ? `Hi ${escapeHtml(memberName)},` : "Hi there,";
+  const action = pending ? "Join the workspace" : "Open Clarity";
+  const body = pending
+    ? `<p style="margin:0">${greeting}</p>
+        <p style="margin:14px 0 0"><strong>${escapeHtml(ownerName || "A Clarity owner")}</strong> invited you to join their Clarity workspace as <strong>${escapeHtml(role)}</strong>.</p>
+        <p style="margin:14px 0 0">Create your Clarity account with <strong>${escapeHtml(to)}</strong> and the invitation will be waiting. This link expires in seven days.</p>`
+    : `<p style="margin:0">${greeting}</p>
+        <p style="margin:14px 0 0"><strong>${escapeHtml(ownerName || "A Clarity owner")}</strong> added you as <strong>${escapeHtml(role)}</strong> in their Clarity workspace.</p>
+        <p style="margin:14px 0 0">Sign in with this email address, then use the workspace switcher in the sidebar to open their workspace. Your own workspace stays available.</p>`;
+
   return sendEmail({
     to,
-    subject: `${ownerName} added you to a Clarity workspace`,
+    subject: pending
+      ? `${ownerName || "A Clarity owner"} invited you to Clarity`
+      : `${ownerName || "A Clarity owner"} added you to a Clarity workspace`,
     html: shell({
-      heading: "You have a workspace.",
-      body: `<p style="margin:0">Hi ${escapeHtml(memberName || "there")},</p>
-        <p style="margin:14px 0 0"><strong>${escapeHtml(ownerName || "A Clarity owner")}</strong> added you as <strong>${escapeHtml(role)}</strong> in their Clarity workspace.</p>
-        <p style="margin:14px 0 0">Sign in with this email address, then use the workspace switcher in the sidebar to open their workspace. Your own workspace stays available.</p>`,
-      action: { href: link, label: "Open Clarity" },
-      note: "You can leave the workspace at any time from the Team page.",
+      heading: pending ? "You have an invitation." : "You have a workspace.",
+      body,
+      action: { href: link, label: action },
+      note: pending
+        ? "This invitation expires in seven days."
+        : "You can leave the workspace at any time from the Team page.",
     }),
-    text: `Hi ${memberName || "there"},\n\n${ownerName || "A Clarity owner"} added you as ${role} in their Clarity workspace.\n\nSign in at ${link}, then switch to their workspace from the sidebar. Your own workspace stays available.`,
+    text: pending
+      ? `Hi ${memberName || "there"},\n\n${ownerName || "A Clarity owner"} invited you to join their Clarity workspace as ${role}.\n\nCreate your Clarity account with ${to} and the invitation will be waiting. This link expires in seven days:\n${link}`
+      : `Hi ${memberName || "there"},\n\n${ownerName || "A Clarity owner"} added you as ${role} in their Clarity workspace.\n\nSign in at ${link}, then switch to their workspace from the sidebar. Your own workspace stays available.`,
   });
 }
 

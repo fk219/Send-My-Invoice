@@ -145,3 +145,18 @@ create table if not exists workspace_members (
 );
 
 create index if not exists workspace_members_owner_idx on workspace_members(owner_id);
+
+create table if not exists workspace_invites (
+  id uuid primary key,
+  owner_id uuid not null references users(id) on delete cascade,
+  email text not null,
+  role text not null check (role in ('editor', 'viewer')),
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  accepted_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create unique index if not exists workspace_invites_pending_idx
+  on workspace_invites(owner_id, lower(email)) where accepted_at is null;
+create index if not exists workspace_invites_owner_idx on workspace_invites(owner_id);

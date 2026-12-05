@@ -359,6 +359,12 @@ const TeamInviteInput = z.object({
 
 const TeamRoleInput = z.object({ role: z.enum(["editor", "viewer"]) });
 
+const AcceptInviteInput = z.object({
+  token: z.string().trim().min(10).max(200),
+});
+
+const INVITE_DAYS = 7;
+
 function parse(schema, value) {
   const result = schema.safeParse(value);
   if (!result.success) {
@@ -763,7 +769,8 @@ app.get(
   requireAuth,
   asyncRoute(async (req, res) => {
     const ownerId = workspaceId(req);
-    const [owner, members] = await Promise.all([
+    const isOwner = req.user.workspace_role === "owner";
+    const [owner, members, invites] = await Promise.all([
       pool.query("select id, email, name from users where id = $1", [ownerId]),
       pool.query(
         `select wm.member_id as id, u.email, u.name, wm.role, wm.created_at
@@ -773,11 +780,21 @@ app.get(
          order by wm.created_at asc`,
         [ownerId],
       ),
+      isOwner
+        ? pool.query(
+            `select id, email, role, expires_at, created_at
+             from workspace_invites
+             where owner_id = $1 and accepted_at is null and expires_at > now()
+             order by created_at asc`,
+            [ownerId],
+          )
+        : Promise.resolve({ rows: [] }),
     ]);
     res.json({
       workspace: { ownerId, role: req.user.workspace_role },
       owner: owner.rows[0] ?? null,
       members: members.rows,
+      invites: invites.rows,
     });
   }),
 );
@@ -790,32 +807,6 @@ app.post(
     assertSameOrigin(req);
     const input = parse(TeamInviteInput, req.body);
     const ownerId = workspaceId(req);
-    const { rows } = await pool.query("select id, email, name from users where email = $1", [
-      input.email,
-    ]);
-    const member = rows[0];
-    if (!member) {
-      throw error(404, "That person needs a Clarity account first.");
-    }
-    if (member.id === ownerId) throw error(400, "That is already the workspace owner.");
-
-    const existing = await pool.query(
-      `select owner_id from workspace_members
-       where member_id = $1 limit 1`,
-      [member.id],
-    );
-    if (existing.rows[0]?.owner_id === ownerId) {
-      throw error(409, "That person is already in this workspace.");
-    }
-    if (existing.rowCount) {
-      throw error(409, "That person already belongs to another workspace.");
-    }
-
-    await pool.query(
-      `insert into workspace_members (owner_id, member_id, role)
-       values ($1,$2,$3)`,
-      [ownerId, member.id, input.role],
-    );
 
     const owner = await pool.query(
       `select u.name, p.data->>'name' as business_name
@@ -824,17 +815,209 @@ app.post(
       [ownerId],
     );
     const ownerName = owner.rows[0]?.business_name || owner.rows[0]?.name || "A Clarity owner";
-    const delivery = await sendWorkspaceInviteEmail(
-      member.email,
-      member.name,
-      ownerName,
-      input.role,
+
+    const alreadyMember = await pool.query(
+      `select 1 from workspace_members wm
+       join users u on u.id = wm.member_id
+       where wm.owner_id = $1 and lower(u.email) = lower($2)`,
+      [ownerId, input.email],
+    );
+    if (alreadyMember.rowCount) {
+      throw error(409, "That person is already in this workspace.");
+    }
+
+    const { rows } = await pool.query(
+      "select id, email, name from users where lower(email) = lower($1)",
+      [input.email],
+    );
+    const member = rows[0];
+
+    if (member) {
+      if (member.id === ownerId) throw error(400, "That is already the workspace owner.");
+      const membership = await pool.query(
+        "select owner_id from workspace_members where member_id = $1 limit 1",
+        [member.id],
+      );
+      if (membership.rowCount) {
+        throw error(409, "That person already belongs to another workspace.");
+      }
+
+      await pool.query(
+        `insert into workspace_members (owner_id, member_id, role)
+         values ($1,$2,$3)`,
+        [ownerId, member.id, input.role],
+      );
+      await pool.query(
+        "delete from workspace_invites where owner_id = $1 and lower(email) = lower($2) and accepted_at is null",
+        [ownerId, input.email],
+      );
+
+      const delivery = await sendWorkspaceInviteEmail(
+        member.email,
+        member.name,
+        ownerName,
+        input.role,
+      );
+
+      return res.status(201).json({
+        pending: false,
+        member: { id: member.id, email: member.email, name: member.name, role: input.role },
+        emailed: Boolean(delivery.delivered),
+      });
+    }
+
+    const rawToken = randomToken();
+    const expiresAt = new Date(Date.now() + INVITE_DAYS * 86_400_000);
+    const existing = await pool.query(
+      `select id from workspace_invites
+       where owner_id = $1 and lower(email) = lower($2) and accepted_at is null
+       limit 1`,
+      [ownerId, input.email],
     );
 
+    let inviteId;
+    if (existing.rows[0]) {
+      inviteId = existing.rows[0].id;
+      await pool.query(
+        `update workspace_invites
+         set role=$3, token_hash=$4, expires_at=$5
+         where id=$1 and owner_id=$2`,
+        [inviteId, ownerId, input.role, hashToken(rawToken), expiresAt],
+      );
+    } else {
+      inviteId = crypto.randomUUID();
+      await pool.query(
+        `insert into workspace_invites (id, owner_id, email, role, token_hash, expires_at)
+         values ($1,$2,$3,$4,$5,$6)`,
+        [inviteId, ownerId, input.email, input.role, hashToken(rawToken), expiresAt],
+      );
+    }
+
+    const url = `${APP_URL}/accept-invite?token=${rawToken}`;
+    const delivery = await sendWorkspaceInviteEmail(input.email, "", ownerName, input.role, {
+      pending: true,
+      url,
+    });
+
     res.status(201).json({
-      member: { id: member.id, email: member.email, name: member.name, role: input.role },
+      pending: true,
+      invite: {
+        id: inviteId,
+        email: input.email,
+        role: input.role,
+        expiresAt,
+      },
+      url,
       emailed: Boolean(delivery.delivered),
     });
+  }),
+);
+
+app.delete(
+  "/api/team/invites/:id",
+  requireAuth,
+  requireOwner,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const { rowCount } = await pool.query(
+      "delete from workspace_invites where id=$1 and owner_id=$2 and accepted_at is null",
+      [req.params.id, workspaceId(req)],
+    );
+    if (!rowCount) throw error(404, "Invitation not found.");
+    res.json({ ok: true });
+  }),
+);
+
+app.get(
+  "/api/team/invite/:token",
+  asyncRoute(async (req, res) => {
+    const { token } = parse(AcceptInviteInput, { token: req.params.token });
+    const { rows } = await pool.query(
+      `select wi.email, wi.role, wi.expires_at,
+              u.name as owner_name, p.data->>'name' as workspace_name
+       from workspace_invites wi
+       join users u on u.id = wi.owner_id
+       left join profiles p on p.user_id = wi.owner_id
+       where wi.token_hash = $1 and wi.accepted_at is null and wi.expires_at > now()
+       limit 1`,
+      [hashToken(token)],
+    );
+    if (!rows[0]) throw error(404, "This invitation has expired or already been used.");
+    const invite = rows[0];
+    res.json({
+      invite: {
+        email: invite.email,
+        role: invite.role,
+        expiresAt: invite.expires_at,
+        ownerName: invite.owner_name,
+        workspaceName: invite.workspace_name || invite.owner_name,
+      },
+    });
+  }),
+);
+
+app.post(
+  "/api/team/accept",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const { token } = parse(AcceptInviteInput, req.body);
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      const { rows } = await client.query(
+        `select * from workspace_invites
+         where token_hash = $1 and accepted_at is null and expires_at > now()
+         for update`,
+        [hashToken(token)],
+      );
+      const invite = rows[0];
+      if (!invite) throw error(404, "This invitation has expired or already been used.");
+      if (invite.email.toLowerCase() !== req.user.email.toLowerCase()) {
+        throw error(403, "This invitation was sent to a different email address.");
+      }
+      if (invite.owner_id === req.user.id) {
+        throw error(400, "You already own this workspace.");
+      }
+
+      const existing = await client.query(
+        "select owner_id from workspace_members where member_id = $1 limit 1",
+        [req.user.id],
+      );
+      if (existing.rowCount && existing.rows[0].owner_id !== invite.owner_id) {
+        throw error(409, "You already belong to another shared workspace.");
+      }
+
+      if (!existing.rowCount) {
+        await client.query(
+          `insert into workspace_members (owner_id, member_id, role)
+           values ($1,$2,$3)`,
+          [invite.owner_id, req.user.id, invite.role],
+        );
+      } else {
+        await client.query(
+          "update workspace_members set role=$3, updated_at=now() where owner_id=$1 and member_id=$2",
+          [invite.owner_id, req.user.id, invite.role],
+        );
+      }
+
+      await client.query("update workspace_invites set accepted_at=now() where id=$1", [invite.id]);
+      await client.query("commit");
+
+      res.cookie(WORKSPACE_COOKIE, invite.owner_id, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: SECURE_COOKIE,
+        maxAge: SESSION_DAYS * 86_400_000,
+        path: "/",
+      });
+      res.json({ workspace: { ownerId: invite.owner_id, role: invite.role } });
+    } catch (err) {
+      await client.query("rollback").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }),
 );
 

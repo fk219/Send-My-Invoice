@@ -24,7 +24,7 @@ import TeamPage from './components/TeamPage';
 import LandingPage from './components/landing/LandingPage';
 import { Invoice, Client, Profile } from './types';
 import { defaultProfile } from './constants';
-import { api, type AuthUser, type WorkspaceInfo } from './services/api';
+import { api, type AuthUser, type InviteInfo, type WorkspaceInfo } from './services/api';
 
 type View = 'dashboard' | 'invoices' | 'clients' | 'team' | 'settings' | 'guide';
 
@@ -46,6 +46,13 @@ function readInvoiceLink(): string | null {
   return match?.[1] ?? null;
 }
 
+function readInviteLink(): string | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path !== '/accept-invite') return null;
+  return new URLSearchParams(window.location.search).get('token') || '';
+}
+
 export default function App() {
   const [currentView, setCurrentView] = useState<View>('dashboard');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -53,6 +60,11 @@ export default function App() {
   const [authMode, setAuthMode] = useState<'login' | 'signup' | null>(null);
   const [authLink, setAuthLink] = useState(readAuthLink);
   const [invoiceToken, setInvoiceToken] = useState(readInvoiceLink);
+  const [inviteToken, setInviteToken] = useState(readInviteLink);
+  const [inviteInfo, setInviteInfo] = useState<InviteInfo | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const acceptingInvite = useRef(false);
   const [booting, setBooting] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -102,6 +114,55 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!inviteToken || user || inviteInfo) return;
+    let alive = true;
+    setInviteError(null);
+    api
+      .getInvite(inviteToken)
+      .then(({ invite }) => {
+        if (alive) setInviteInfo(invite);
+      })
+      .catch((err) => {
+        if (alive) {
+          setInviteError(err instanceof Error ? err.message : 'This invitation is not available.');
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [inviteToken, user, inviteInfo]);
+
+  useEffect(() => {
+    if (!inviteToken || !user || acceptingInvite.current) return;
+    let alive = true;
+    acceptingInvite.current = true;
+    setInviteBusy(true);
+    setInviteError(null);
+    (async () => {
+      try {
+        await api.acceptInvite(inviteToken);
+        await loadWorkspace(user);
+        if (!alive) return;
+        window.history.replaceState({}, '', '/');
+        setInviteToken(null);
+        setInviteInfo(null);
+      } catch (err) {
+        if (alive) {
+          setInviteError(
+            err instanceof Error ? err.message : 'Could not join that workspace.',
+          );
+        }
+      } finally {
+        acceptingInvite.current = false;
+        if (alive) setInviteBusy(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [inviteToken, user]);
+
+  useEffect(() => {
     let alive = true;
     (async () => {
       try {
@@ -146,6 +207,11 @@ export default function App() {
   const handleAuthenticated = async (nextUser: AuthUser) => {
     try {
       setError(null);
+      if (inviteToken) {
+        setUser(nextUser);
+        setAuthMode(null);
+        return;
+      }
       await loadWorkspace(nextUser);
       setAuthMode(null);
     } catch (err) {
@@ -181,6 +247,15 @@ export default function App() {
   const closeInvoiceLink = () => {
     window.history.replaceState({}, '', '/');
     setInvoiceToken(null);
+  };
+
+  const closeInviteLink = () => {
+    window.history.replaceState({}, '', '/');
+    setInviteToken(null);
+    setInviteInfo(null);
+    setInviteError(null);
+    setAuthMode(null);
+    if (user) void refreshWorkspace();
   };
 
   const logout = async () => {
@@ -335,6 +410,55 @@ export default function App() {
 
   if (authLink?.kind === 'verify') {
     return <VerifyEmailScreen token={authLink.token} onDone={() => closeAuthLink('verify')} />;
+  }
+
+  if (inviteToken) {
+    if (booting) {
+      return <InviteStatus message="Checking your invitation…" />;
+    }
+
+    if (!user) {
+      if (inviteError) {
+        return <InviteErrorScreen message={inviteError} onBack={closeInviteLink} />;
+      }
+      if (!inviteInfo) {
+        return <InviteStatus message="Checking your invitation…" />;
+      }
+      return (
+        <AuthScreen
+          initialMode="signup"
+          initialEmail={inviteInfo.email}
+          banner={
+            <div className="rounded-xl border border-lime-400/25 bg-lime-400/10 px-4 py-3 text-sm">
+              <p className="font-medium text-lime-200">Join {inviteInfo.workspaceName}</p>
+              <p className="mt-1 text-xs leading-relaxed text-lime-100/80">
+                {inviteInfo.ownerName} invited{' '}
+                <span className="font-mono">{inviteInfo.email}</span> as {inviteInfo.role}.
+                Create an account with that email, or switch to sign in.
+              </p>
+            </div>
+          }
+          onBack={closeInviteLink}
+          onAuthenticated={handleAuthenticated}
+        />
+      );
+    }
+
+    if (inviteError) {
+      return (
+        <InviteErrorScreen
+          message={inviteError}
+          action="Go to my dashboard"
+          onBack={closeInviteLink}
+        />
+      );
+    }
+
+    return (
+      <InviteStatus
+        message={inviteBusy ? 'Joining the workspace…' : 'Preparing your invitation…'}
+      />
+    );
   }
 
   if (booting) {
@@ -521,6 +645,48 @@ const VerifyEmailBanner = ({ email }: { email: string }) => {
     </div>
   );
 };
+
+const InviteStatus = ({ message }: { message: string }) => (
+  <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-300">
+    <div className="flex items-center gap-3 text-sm">
+      <div className="h-4 w-4 animate-spin rounded-full border-2 border-lime-400 border-t-transparent" />
+      {message}
+    </div>
+  </div>
+);
+
+const InviteErrorScreen = ({
+  message,
+  action = 'Back to Clarity',
+  onBack,
+}: {
+  message: string;
+  action?: string;
+  onBack: () => void;
+}) => (
+  <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-white">
+    <div className="w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.04] p-8 shadow-2xl backdrop-blur-xl">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-lime-400 to-lime-600 font-bold text-slate-950">
+        C
+      </div>
+      <h1 className="mt-6 font-display text-2xl font-semibold tracking-wide">
+        That invitation did not work.
+      </h1>
+      <p className="mt-3 text-sm leading-relaxed text-slate-400">{message}</p>
+      <p className="mt-3 text-xs leading-relaxed text-slate-500">
+        Ask the workspace owner for a fresh invitation. Invitations expire after seven days and
+        only work for the email address they were sent to.
+      </p>
+      <button
+        type="button"
+        onClick={onBack}
+        className="mt-6 w-full rounded-xl bg-lime-400 px-4 py-3 text-sm font-semibold text-slate-950 transition-colors hover:bg-lime-300"
+      >
+        {action}
+      </button>
+    </div>
+  </div>
+);
 
 const NavItem = ({ active, onClick, icon, label, collapsed }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; collapsed: boolean }) => (
   <button
