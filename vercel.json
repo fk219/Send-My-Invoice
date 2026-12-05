@@ -27,6 +27,10 @@
       "destination": "/index.html"
     },
     {
+      "source": "/accept-invite",
+      "destination": "/index.html"
+    },
+    {
       "source": "/terms",
       "destination": "/terms.html"
     },
@@ -80,6 +84,23 @@
     },
     {
       "source": "/i/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
+      "source": "/accept-invite",
       "headers": [
         {
           "key": "Cache-Control",
