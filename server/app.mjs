@@ -1969,23 +1969,18 @@ app.post(
     const type = String(event.type || "").slice(0, 80);
     const resendId = event?.data?.email_id || null;
     const eventId = req.get("svix-id") || crypto.randomUUID();
+    if (!resendId) return res.json({ ok: true, ignored: true });
 
-    let userId = null;
-    let invoiceId = null;
-    if (resendId) {
-      const { rows } = await pool.query(
-        `select user_id, invoice_id
-         from invoice_reminders
-         where resend_id = $1
-         order by sent_at desc
-         limit 1`,
-        [resendId],
-      );
-      if (rows[0]) {
-        userId = rows[0].user_id;
-        invoiceId = rows[0].invoice_id;
-      }
-    }
+    const { rows } = await pool.query(
+      `select user_id, invoice_id
+       from invoice_reminders
+       where resend_id = $1
+       order by sent_at desc
+       limit 1`,
+      [resendId],
+    );
+    if (!rows[0]) return res.json({ ok: true, ignored: true });
+    const { user_id: userId, invoice_id: invoiceId } = rows[0];
 
     const eventTime = event.created_at ? new Date(event.created_at) : new Date();
     await pool.query(
@@ -2004,20 +1999,18 @@ app.post(
       ],
     );
 
-    if (resendId) {
-      await pool
-        .query(
-          `update invoice_reminders
-           set last_event=$2, last_event_at=$3, checked_at=now()
-           where resend_id=$1`,
-          [
-            resendId,
-            type.replace(/^email\./, "") || "sent",
-            Number.isNaN(eventTime.getTime()) ? new Date() : eventTime,
-          ],
-        )
-        .catch((err) => console.error("[webhook reminder update failed]", err?.message || err));
-    }
+    await pool
+      .query(
+        `update invoice_reminders
+         set last_event=$2, last_event_at=$3, checked_at=now()
+         where resend_id=$1`,
+        [
+          resendId,
+          type.replace(/^email\./, "") || "sent",
+          Number.isNaN(eventTime.getTime()) ? new Date() : eventTime,
+        ],
+      )
+      .catch((err) => console.error("[webhook reminder update failed]", err?.message || err));
 
     res.json({ ok: true });
   }),
