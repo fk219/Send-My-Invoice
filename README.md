@@ -50,6 +50,8 @@ npm run dev          # Vite UI
 | `APP_URL` | yes | Public origin used for cookies, same-origin checks and share links |
 | `RESEND_API_KEY` | for email | Resend sending key scoped to the verified domain |
 | `EMAIL_FROM` | for email | Sender, e.g. `Clarity <no-reply@fkodelabs.com>` |
+| `ALERT_EMAIL` | for monitoring | Recipient for the hourly health-check alert |
+| `CRON_SECRET` | optional | Require `Authorization: Bearer …` on `/api/cron/heartbeat` |
 | `PORT` | no | Local API port, default `8787` |
 | `NODE_ENV` | no | `production` enables secure cookies on HTTPS |
 
@@ -96,10 +98,13 @@ redeploy so session cookies use the correct origin.
 - Server-side invoice totals for list/reporting.
 - Dashboard, templates, live preview, PDF export.
 - **Public invoice portal:** create a read-only `/i/<token>` link, copy it from the dashboard, print or save it as PDF; the link can be revoked.
+- **One-click client reminders:** send a payment reminder through Resend with the invoice balance and public link; the dashboard records the last reminder and count.
 - Email and reminder drafts through the user's mail client.
 - JSON snapshot export.
+- **Self-serve account deletion:** password + typed confirmation, cascading profile, clients, invoices, sessions and public links.
 - Postgres-backed rate limits shared across serverless instances.
 - CSP, HSTS, nosniff, frame denial and clean legal/auth URLs.
+- Hourly `/api/cron/heartbeat` that alerts `ALERT_EMAIL` if Postgres is unreachable.
 
 ## Deliberate limitations
 
@@ -110,8 +115,8 @@ redeploy so session cookies use the correct origin.
   client; provider-delivered invoice email with open tracking is not built.
 - **No team workspaces yet.** One account owns its data.
 - **No recurring invoices or client reminders with delivery tracking yet.**
-- **No self-serve account deletion UI.** Deletion is handled through the support
-  address and the documented SQL path.
+- **No email open tracking.** Reminders are sent and recorded; Resend delivery events and open tracking are not wired to the dashboard.
+- **No scheduled reminder automation.** Reminders are one-click/manual, not a dunning schedule.
 
 ## Security notes
 
@@ -119,6 +124,7 @@ redeploy so session cookies use the correct origin.
 - Session tokens are random, stored only as SHA-256 hashes, HttpOnly,
   SameSite=Lax, Secure when `APP_URL` is HTTPS.
 - Password reset revokes every session.
+- Account deletion requires the current password and a typed `DELETE`, then cascades the user, profile, clients, invoices, sessions and public links.
 - State-changing API calls check the request origin.
 - Auth and public-invoice endpoints use a Postgres-backed fixed-window rate
   limiter shared by every function instance.
