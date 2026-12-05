@@ -1,12 +1,43 @@
 import type { Client, Invoice, InvoiceRecurrence, Profile, RecurrenceFrequency } from '../types';
 
-export type AuthUser = { id: string; email: string; name: string; emailVerified?: boolean };
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  emailVerified?: boolean;
+  workspace?: { ownerId: string; role: WorkspaceRole };
+};
+
+export type WorkspaceRole = 'owner' | 'editor' | 'viewer';
+
+export type WorkspaceInfo = {
+  ownerId: string;
+  role: WorkspaceRole;
+  ownerName: string;
+  businessName: string;
+};
+
+export type TeamMember = {
+  id: string;
+  email: string;
+  name: string;
+  role: Exclude<WorkspaceRole, 'owner'>;
+  created_at?: string;
+};
+
+export type TeamResponse = {
+  workspace: { ownerId: string; role: WorkspaceRole };
+  owner: { id: string; email: string; name: string } | null;
+  members: TeamMember[];
+};
 
 export type Bootstrap = {
   user: AuthUser;
   profile: Profile;
   clients: Client[];
   invoices: Invoice[];
+  workspace: WorkspaceInfo;
+  workspaces: WorkspaceInfo[];
 };
 
 export type PublicInvoice = {
@@ -135,6 +166,28 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify(input),
     }),
+  getTeam: () => request<TeamResponse>('/api/team'),
+  inviteTeamMember: (input: { email: string; role: 'editor' | 'viewer' }) =>
+    request<{ member: TeamMember; emailed: boolean }>('/api/team/invite', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  updateTeamMember: (id: string, role: 'editor' | 'viewer') =>
+    request<{ member: { id: string; role: 'editor' | 'viewer' } }>(
+      `/api/team/members/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ role }) },
+    ),
+  removeTeamMember: (id: string) =>
+    request<{ ok: true }>(`/api/team/members/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  switchWorkspace: (ownerId: string) =>
+    request<{ workspace: { ownerId: string; role: WorkspaceRole } }>('/api/workspace/switch', {
+      method: 'POST',
+      body: JSON.stringify({ ownerId }),
+    }),
+  leaveWorkspace: () =>
+    request<{ ok: true }>('/api/workspace/leave', { method: 'POST' }),
   getPublicInvoice: (token: string) =>
     request<PublicInvoice>(`/api/public/invoices/${encodeURIComponent(token)}`),
 };

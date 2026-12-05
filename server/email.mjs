@@ -164,6 +164,23 @@ export async function sendInvoiceReminderEmail(to, clientName, details) {
   });
 }
 
+export async function sendWorkspaceInviteEmail(to, memberName, ownerName, role) {
+  const link = `${APP_URL}/`;
+  return sendEmail({
+    to,
+    subject: `${ownerName} added you to a Clarity workspace`,
+    html: shell({
+      heading: "You have a workspace.",
+      body: `<p style="margin:0">Hi ${escapeHtml(memberName || "there")},</p>
+        <p style="margin:14px 0 0"><strong>${escapeHtml(ownerName || "A Clarity owner")}</strong> added you as <strong>${escapeHtml(role)}</strong> in their Clarity workspace.</p>
+        <p style="margin:14px 0 0">Sign in with this email address, then use the workspace switcher in the sidebar to open their workspace. Your own workspace stays available.</p>`,
+      action: { href: link, label: "Open Clarity" },
+      note: "You can leave the workspace at any time from the Team page.",
+    }),
+    text: `Hi ${memberName || "there"},\n\n${ownerName || "A Clarity owner"} added you as ${role} in their Clarity workspace.\n\nSign in at ${link}, then switch to their workspace from the sidebar. Your own workspace stays available.`,
+  });
+}
+
 export async function sendOpsAlertEmail(subject, detail) {
   const to = process.env.ALERT_EMAIL;
   if (!to) {

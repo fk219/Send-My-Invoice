@@ -9,6 +9,7 @@ import {
   LogOut,
   Settings as SettingsIcon,
   Users,
+  UsersRound,
 } from 'lucide-react';
 import Dashboard from './components/Dashboard';
 import InvoiceEditor from './components/InvoiceEditor';
@@ -19,12 +20,13 @@ import ThemeToggle from './components/ThemeToggle';
 import AuthScreen from './components/AuthScreen';
 import { ResetPasswordScreen, VerifyEmailScreen } from './components/AuthFlow';
 import PublicInvoicePage from './components/PublicInvoicePage';
+import TeamPage from './components/TeamPage';
 import LandingPage from './components/landing/LandingPage';
 import { Invoice, Client, Profile } from './types';
 import { defaultProfile } from './constants';
-import { api, type AuthUser } from './services/api';
+import { api, type AuthUser, type WorkspaceInfo } from './services/api';
 
-type View = 'dashboard' | 'invoices' | 'clients' | 'settings' | 'guide';
+type View = 'dashboard' | 'invoices' | 'clients' | 'team' | 'settings' | 'guide';
 
 function readAuthLink():
   | { kind: 'reset'; token: string }
@@ -57,6 +59,8 @@ export default function App() {
   const [profile, setProfile] = useState<Profile>(defaultProfile);
   const [clients, setClients] = useState<Client[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const skipProfileSave = useRef(true);
   const savingInvoice = useRef(false);
@@ -68,6 +72,8 @@ export default function App() {
     setProfile(data.profile);
     setClients(data.clients);
     setInvoices(data.invoices);
+    setWorkspace(data.workspace);
+    setWorkspaces(data.workspaces);
     setCurrentView('dashboard');
   };
 
@@ -78,8 +84,20 @@ export default function App() {
       setProfile(data.profile);
       setClients(data.clients);
       setInvoices(data.invoices);
+      setWorkspace(data.workspace);
+      setWorkspaces(data.workspaces);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not refresh the workspace.');
+    }
+  };
+
+  const switchWorkspace = async (ownerId: string) => {
+    if (!workspace || ownerId === workspace.ownerId) return;
+    try {
+      await api.switchWorkspace(ownerId);
+      window.location.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not switch workspace.');
     }
   };
 
@@ -95,6 +113,8 @@ export default function App() {
         setProfile(data.profile);
         setClients(data.clients);
         setInvoices(data.invoices);
+        setWorkspace(data.workspace);
+        setWorkspaces(data.workspaces);
       } catch {
         if (alive) setUser(null);
       } finally {
@@ -107,9 +127,10 @@ export default function App() {
   }, []);
 
   // Settings are auto-saved, but the first profile load must not write the
-  // server's own data back.
+  // server's own data back. Only the workspace owner may change the profile.
   useEffect(() => {
     if (!user) return;
+    if (workspace && workspace.role !== 'owner') return;
     if (skipProfileSave.current) {
       skipProfileSave.current = false;
       return;
@@ -120,7 +141,7 @@ export default function App() {
       });
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [profile, user]);
+  }, [profile, user, workspace]);
 
   const handleAuthenticated = async (nextUser: AuthUser) => {
     try {
@@ -139,6 +160,8 @@ export default function App() {
     setProfile(defaultProfile);
     setClients([]);
     setInvoices([]);
+    setWorkspace(null);
+    setWorkspaces([]);
     setCurrentView('dashboard');
   };
 
@@ -253,6 +276,7 @@ export default function App() {
             onNewInvoice={handleCreateInvoice}
             onEditInvoice={handleEditInvoice}
             onRecurrenceChanged={refreshWorkspace}
+            canEdit={workspace?.role !== 'viewer'}
           />
         );
       case 'invoices':
@@ -275,10 +299,25 @@ export default function App() {
             onCreate={handleAddClient}
             onUpdate={handleUpdateClient}
             onDelete={handleDeleteClient}
+            canEdit={workspace?.role !== 'viewer'}
+          />
+        );
+      case 'team':
+        return (
+          <TeamPage
+            workspace={workspace}
+            workspaces={workspaces}
+            onChanged={refreshWorkspace}
           />
         );
       case 'settings':
-        return <Settings profile={profile} setProfile={setProfile} />;
+        return (
+          <Settings
+            profile={profile}
+            setProfile={setProfile}
+            canEditProfile={workspace?.role === 'owner'}
+          />
+        );
       case 'guide':
         return <Guide />;
       default:
@@ -365,14 +404,35 @@ export default function App() {
 
           <nav className="p-4 space-y-2 mt-4">
             <NavItem active={currentView === 'dashboard'} onClick={() => setCurrentView('dashboard')} icon={<BarChart3 size={20} />} label="Dashboard" collapsed={isSidebarCollapsed} />
-            <NavItem active={currentView === 'invoices'} onClick={handleCreateInvoice} icon={<FileText size={20} />} label="New Invoice" collapsed={isSidebarCollapsed} />
+            {workspace?.role !== 'viewer' && (
+              <NavItem active={currentView === 'invoices'} onClick={handleCreateInvoice} icon={<FileText size={20} />} label="New Invoice" collapsed={isSidebarCollapsed} />
+            )}
             <NavItem active={currentView === 'clients'} onClick={() => setCurrentView('clients')} icon={<Users size={20} />} label="Clients" collapsed={isSidebarCollapsed} />
+            <NavItem active={currentView === 'team'} onClick={() => setCurrentView('team')} icon={<UsersRound size={20} />} label="Team" collapsed={isSidebarCollapsed} />
             <NavItem active={currentView === 'settings'} onClick={() => setCurrentView('settings')} icon={<SettingsIcon size={20} />} label="Settings" collapsed={isSidebarCollapsed} />
             <NavItem active={currentView === 'guide'} onClick={() => setCurrentView('guide')} icon={<BookOpen size={20} />} label="How it works" collapsed={isSidebarCollapsed} />
           </nav>
         </div>
 
         <div className="p-4 border-t border-white/5 bg-white/[0.02] space-y-3">
+          {workspaces.length > 1 && (
+            <label className="hidden lg:block">
+              <span className="text-[9px] font-medium uppercase tracking-[0.14em] text-slate-500">
+                Workspace · {workspace?.role || 'owner'}
+              </span>
+              <select
+                value={workspace?.ownerId || ''}
+                onChange={(event) => void switchWorkspace(event.target.value)}
+                className="mt-1.5 w-full rounded-lg border border-white/10 bg-slate-800 px-2 py-2 text-xs text-slate-200 outline-none focus:border-lime-400/50"
+              >
+                {workspaces.map((item) => (
+                  <option key={item.ownerId} value={item.ownerId}>
+                    {item.businessName} · {item.role}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <ThemeToggle compact={isSidebarCollapsed} />
           <div className={`flex ${isSidebarCollapsed ? 'justify-center' : 'gap-2'} transition-all`}>
             <button
@@ -404,6 +464,7 @@ export default function App() {
               <div className="hidden lg:block text-sm overflow-hidden animate-in fade-in duration-300">
                 <p className="font-medium text-slate-200 truncate max-w-[120px] font-display tracking-wide">{profile.name || 'Your business'}</p>
                 <p className="text-slate-500 text-[10px] font-light tracking-wider truncate max-w-[120px]">{user.email}</p>
+                <p className="text-[9px] font-medium uppercase tracking-[0.14em] text-lime-400/60">{workspace?.role || 'owner'}</p>
               </div>
             )}
           </div>

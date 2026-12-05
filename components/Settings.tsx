@@ -8,9 +8,10 @@ import { GOOGLE_FONTS } from '../constants';
 interface SettingsProps {
    profile: Profile;
    setProfile: (p: Profile) => void;
+   canEditProfile?: boolean;
 }
 
-export default function Settings({ profile, setProfile }: SettingsProps) {
+export default function Settings({ profile, setProfile, canEditProfile = true }: SettingsProps) {
    const [isAnalyzing, setIsAnalyzing] = useState(false);
    const [analysisSource, setAnalysisSource] = useState<string | null>(null);
    const [analysisError, setAnalysisError] = useState<string | null>(null);
@@ -74,6 +75,21 @@ export default function Settings({ profile, setProfile }: SettingsProps) {
          </div>
 
          <div className="space-y-8">
+
+            {!canEditProfile && (
+               <div className="flex items-start gap-3 rounded-2xl border border-amber-400/20 bg-amber-400/[0.06] px-5 py-4 text-sm text-amber-200">
+                  <AlertCircle size={17} className="mt-0.5 shrink-0" />
+                  <p className="leading-relaxed">
+                     Business settings belong to the workspace owner. You can read them here, but
+                     only the owner can change branding, numbering or payment details.
+                  </p>
+               </div>
+            )}
+
+            <fieldset
+               disabled={!canEditProfile}
+               className="m-0 min-w-0 space-y-8 border-0 p-0 disabled:opacity-60"
+            >
 
             {/* Branding Section */}
             <section className="bg-white/5 rounded-2xl border border-white/10 backdrop-blur-sm overflow-hidden">
@@ -280,6 +296,7 @@ export default function Settings({ profile, setProfile }: SettingsProps) {
                   </div>
                </div>
             </section>
+            </fieldset>
 
             {/* AI key — user supplied, browser only */}
             <section className="bg-white/5 rounded-2xl border border-white/10 backdrop-blur-sm overflow-hidden">

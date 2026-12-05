@@ -16,7 +16,13 @@ import bcrypt from "bcryptjs";
 import { Pool, types } from "pg";
 import { z } from "zod";
 import { attachDatabasePool } from "@vercel/functions";
-import { sendInvoiceReminderEmail, sendOpsAlertEmail, sendPasswordResetEmail, sendVerificationEmail } from "./email.mjs";
+import {
+  sendInvoiceReminderEmail,
+  sendOpsAlertEmail,
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+  sendWorkspaceInviteEmail,
+} from "./email.mjs";
 import { dbRateLimit } from "./rate-limit.mjs";
 import { summarizeInvoice } from "./invoice-total.mjs";
 
@@ -25,6 +31,7 @@ const ROOT = path.resolve(__dirname, "..");
 const PORT = Number(process.env.PORT || 8787);
 const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/+$/, "");
 const COOKIE = "clarity_session";
+const WORKSPACE_COOKIE = "clarity_workspace";
 const SESSION_DAYS = 30;
 const IS_PROD = process.env.NODE_ENV === "production";
 const SECURE_COOKIE = APP_URL.startsWith("https://");
@@ -215,15 +222,50 @@ async function currentUser(req) {
   const raw = req.cookies?.[COOKIE];
   if (!raw || typeof raw !== "string") return null;
   const { rows } = await pool.query(
-    `select u.id, u.email, u.name, u.email_verified_at, s.id as session_id
+    `select u.id, u.email, u.name, u.email_verified_at, s.id as session_id,
+            wm.owner_id as shared_owner_id, wm.role as shared_role
      from sessions s
      join users u on u.id = s.user_id
+     left join workspace_members wm on wm.member_id = u.id
      where s.token_hash = $1 and s.expires_at > now()
      limit 1`,
     [hashToken(raw)],
   );
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (!row) return null;
+
+  const requested = req.cookies?.[WORKSPACE_COOKIE];
+  let workspaceOwnerId = row.id;
+  let workspaceRole = "owner";
+  if (row.shared_owner_id && requested === row.shared_owner_id && row.shared_role) {
+    workspaceOwnerId = row.shared_owner_id;
+    workspaceRole = row.shared_role;
+  }
+
+  return {
+    ...row,
+    workspace_owner_id: workspaceOwnerId,
+    workspace_role: workspaceRole,
+  };
 }
+
+function workspaceId(req) {
+  return req.user.workspace_owner_id || req.user.id;
+}
+
+const requireEditor = (req, res, next) => {
+  if (req.user.workspace_role === "viewer") {
+    return res.status(403).json({ error: "This workspace is view-only for your account." });
+  }
+  next();
+};
+
+const requireOwner = (req, res, next) => {
+  if (req.user.workspace_role !== "owner") {
+    return res.status(403).json({ error: "Only the workspace owner can do that." });
+  }
+  next();
+};
 
 function publicUser(user) {
   return {
@@ -231,6 +273,10 @@ function publicUser(user) {
     email: user.email,
     name: user.name,
     emailVerified: Boolean(user.email_verified_at),
+    workspace: {
+      ownerId: user.workspace_owner_id || user.id,
+      role: user.workspace_role || "owner",
+    },
   };
 }
 
@@ -305,6 +351,13 @@ const RecurrenceInput = z.object({
   frequency: z.enum(["weekly", "monthly", "quarterly"]),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
 });
+
+const TeamInviteInput = z.object({
+  email: z.string().trim().toLowerCase().email("Enter a valid email.").max(200),
+  role: z.enum(["editor", "viewer"]),
+});
+
+const TeamRoleInput = z.object({ role: z.enum(["editor", "viewer"]) });
 
 function parse(schema, value) {
   const result = schema.safeParse(value);
@@ -504,6 +557,7 @@ app.post(
     }
     await pool.query("delete from sessions where expires_at < now()");
     await createSession(req, res, user.id);
+    res.clearCookie(WORKSPACE_COOKIE, { path: "/" });
     res.json({ user: publicUser(user) });
   }),
 );
@@ -515,6 +569,7 @@ app.post(
     const raw = req.cookies?.[COOKIE];
     if (raw) await pool.query("delete from sessions where token_hash = $1", [hashToken(raw)]);
     res.clearCookie(COOKIE, { path: "/" });
+    res.clearCookie(WORKSPACE_COOKIE, { path: "/" });
     res.json({ ok: true });
   }),
 );
@@ -619,11 +674,12 @@ app.get(
   "/api/bootstrap",
   requireAuth,
   asyncRoute(async (req, res) => {
-    const [profile, clients, invoices] = await Promise.all([
-      pool.query("select data from profiles where user_id = $1", [req.user.id]),
+    const ownerId = workspaceId(req);
+    const [profile, clients, invoices, ownerUser, workspaceRows] = await Promise.all([
+      pool.query("select data from profiles where user_id = $1", [ownerId]),
       pool.query(
         "select id, name, email, address from clients where user_id = $1 order by created_at asc",
-        [req.user.id],
+        [ownerId],
       ),
       pool.query(
         `select i.data, i.last_reminded_at, i.reminder_count,
@@ -633,12 +689,39 @@ app.get(
            on r.user_id = i.user_id and r.source_invoice_id = i.id
          where i.user_id = $1
          order by i.created_at desc`,
+        [ownerId],
+      ),
+      pool.query("select name, email from users where id = $1", [ownerId]),
+      pool.query(
+        `select $1::uuid as owner_id, 'owner'::text as role, u.name as owner_name, p.data as profile
+         from users u
+         left join profiles p on p.user_id = u.id
+         where u.id = $1
+         union all
+         select wm.owner_id, wm.role, u.name as owner_name, p.data as profile
+         from workspace_members wm
+         join users u on u.id = wm.owner_id
+         left join profiles p on p.user_id = wm.owner_id
+         where wm.member_id = $1
+         order by role desc`,
         [req.user.id],
       ),
     ]);
+
+    const owner = ownerUser.rows[0] || { name: req.user.name, email: req.user.email };
+    const ownerProfile =
+      profile.rows[0]?.data ??
+      defaultProfile({ id: ownerId, name: owner.name, email: owner.email });
+    const workspaces = workspaceRows.rows.map((row) => ({
+      ownerId: row.owner_id,
+      role: row.role,
+      ownerName: row.owner_name,
+      businessName: row.profile?.name || row.owner_name,
+    }));
+
     res.json({
-      user: { id: req.user.id, email: req.user.email, name: req.user.name },
-      profile: profile.rows[0]?.data ?? defaultProfile(req.user),
+      user: publicUser(req.user),
+      profile: ownerProfile,
       clients: clients.rows,
       invoices: invoices.rows.map((row) => ({
         ...row.data,
@@ -646,6 +729,13 @@ app.get(
         reminderCount: row.reminder_count,
         recurrence: recurrenceFromRow(row),
       })),
+      workspace: {
+        ownerId,
+        role: req.user.workspace_role,
+        ownerName: owner.name,
+        businessName: ownerProfile.name || owner.name,
+      },
+      workspaces,
     });
   }),
 );
@@ -653,16 +743,172 @@ app.get(
 app.put(
   "/api/profile",
   requireAuth,
+  requireOwner,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const data = parse(ProfileInput, req.body);
-    const next = { ...data, id: req.user.id };
+    const ownerId = workspaceId(req);
+    const next = { ...data, id: ownerId };
     await pool.query(
       `insert into profiles (user_id, data, updated_at) values ($1,$2,now())
        on conflict (user_id) do update set data = excluded.data, updated_at = now()`,
-      [req.user.id, JSON.stringify(next)],
+      [ownerId, JSON.stringify(next)],
     );
     res.json({ profile: next });
+  }),
+);
+
+app.get(
+  "/api/team",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    const ownerId = workspaceId(req);
+    const [owner, members] = await Promise.all([
+      pool.query("select id, email, name from users where id = $1", [ownerId]),
+      pool.query(
+        `select wm.member_id as id, u.email, u.name, wm.role, wm.created_at
+         from workspace_members wm
+         join users u on u.id = wm.member_id
+         where wm.owner_id = $1
+         order by wm.created_at asc`,
+        [ownerId],
+      ),
+    ]);
+    res.json({
+      workspace: { ownerId, role: req.user.workspace_role },
+      owner: owner.rows[0] ?? null,
+      members: members.rows,
+    });
+  }),
+);
+
+app.post(
+  "/api/team/invite",
+  requireAuth,
+  requireOwner,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const input = parse(TeamInviteInput, req.body);
+    const ownerId = workspaceId(req);
+    const { rows } = await pool.query("select id, email, name from users where email = $1", [
+      input.email,
+    ]);
+    const member = rows[0];
+    if (!member) {
+      throw error(404, "That person needs a Clarity account first.");
+    }
+    if (member.id === ownerId) throw error(400, "That is already the workspace owner.");
+
+    const existing = await pool.query(
+      `select owner_id from workspace_members
+       where member_id = $1 limit 1`,
+      [member.id],
+    );
+    if (existing.rows[0]?.owner_id === ownerId) {
+      throw error(409, "That person is already in this workspace.");
+    }
+    if (existing.rowCount) {
+      throw error(409, "That person already belongs to another workspace.");
+    }
+
+    await pool.query(
+      `insert into workspace_members (owner_id, member_id, role)
+       values ($1,$2,$3)`,
+      [ownerId, member.id, input.role],
+    );
+
+    const owner = await pool.query(
+      `select u.name, p.data->>'name' as business_name
+       from users u left join profiles p on p.user_id = u.id
+       where u.id = $1`,
+      [ownerId],
+    );
+    const ownerName = owner.rows[0]?.business_name || owner.rows[0]?.name || "A Clarity owner";
+    const delivery = await sendWorkspaceInviteEmail(
+      member.email,
+      member.name,
+      ownerName,
+      input.role,
+    );
+
+    res.status(201).json({
+      member: { id: member.id, email: member.email, name: member.name, role: input.role },
+      emailed: Boolean(delivery.delivered),
+    });
+  }),
+);
+
+app.patch(
+  "/api/team/members/:id",
+  requireAuth,
+  requireOwner,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const input = parse(TeamRoleInput, req.body);
+    const { rows } = await pool.query(
+      `update workspace_members set role=$3, updated_at=now()
+       where owner_id=$1 and member_id=$2
+       returning member_id as id, role`,
+      [workspaceId(req), req.params.id, input.role],
+    );
+    if (!rows[0]) throw error(404, "Team member not found.");
+    res.json({ member: rows[0] });
+  }),
+);
+
+app.delete(
+  "/api/team/members/:id",
+  requireAuth,
+  requireOwner,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const { rowCount } = await pool.query(
+      "delete from workspace_members where owner_id=$1 and member_id=$2",
+      [workspaceId(req), req.params.id],
+    );
+    if (!rowCount) throw error(404, "Team member not found.");
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  "/api/workspace/switch",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    const ownerId = String(req.body?.ownerId || "");
+    if (!/^[0-9a-f-]{36}$/i.test(ownerId)) throw error(400, "Invalid workspace.");
+
+    if (ownerId === req.user.id) {
+      res.clearCookie(WORKSPACE_COOKIE, { path: "/" });
+      return res.json({ workspace: { ownerId: req.user.id, role: "owner" } });
+    }
+
+    const { rows } = await pool.query(
+      "select role from workspace_members where owner_id=$1 and member_id=$2",
+      [ownerId, req.user.id],
+    );
+    if (!rows[0]) throw error(403, "You do not have access to that workspace.");
+
+    res.cookie(WORKSPACE_COOKIE, ownerId, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: SECURE_COOKIE,
+      maxAge: SESSION_DAYS * 86_400_000,
+      path: "/",
+    });
+    res.json({ workspace: { ownerId, role: rows[0].role } });
+  }),
+);
+
+app.post(
+  "/api/workspace/leave",
+  requireAuth,
+  asyncRoute(async (req, res) => {
+    assertSameOrigin(req);
+    await pool.query("delete from workspace_members where member_id=$1", [req.user.id]);
+    res.clearCookie(WORKSPACE_COOKIE, { path: "/" });
+    res.json({ ok: true });
   }),
 );
 
@@ -676,7 +922,7 @@ app.get(
   asyncRoute(async (req, res) => {
     const { rows } = await pool.query(
       "select id, name, email, address from clients where user_id = $1 order by created_at asc",
-      [req.user.id],
+      [workspaceId(req)],
     );
     res.json({ clients: rows });
   }),
@@ -685,6 +931,7 @@ app.get(
 app.post(
   "/api/clients",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const input = parse(ClientInput, req.body);
@@ -693,7 +940,7 @@ app.post(
       `insert into clients (id, user_id, name, email, address)
        values ($1,$2,$3,$4,$5)
        returning id, name, email, address`,
-      [id, req.user.id, input.name, input.email, input.address],
+      [id, workspaceId(req), input.name, input.email, input.address],
     );
     res.status(201).json({ client: rows[0] });
   }),
@@ -702,6 +949,7 @@ app.post(
 app.put(
   "/api/clients/:id",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const input = parse(ClientInput, req.body);
@@ -709,7 +957,7 @@ app.put(
       `update clients set name=$3, email=$4, address=$5, updated_at=now()
        where id=$1 and user_id=$2
        returning id, name, email, address`,
-      [req.params.id, req.user.id, input.name, input.email, input.address],
+      [req.params.id, workspaceId(req), input.name, input.email, input.address],
     );
     if (!rows[0]) throw error(404, "Client not found.");
     res.json({ client: rows[0] });
@@ -719,14 +967,16 @@ app.put(
 app.delete(
   "/api/clients/:id",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
+    const ownerId = workspaceId(req);
     const client = await pool.connect();
     try {
       await client.query("begin");
       const { rowCount } = await client.query("delete from clients where id=$1 and user_id=$2", [
         req.params.id,
-        req.user.id,
+        ownerId,
       ]);
       if (!rowCount) {
         await client.query("rollback");
@@ -734,7 +984,7 @@ app.delete(
       }
       await client.query(
         "update invoices set client_id=null, updated_at=now() where user_id=$1 and client_id=$2",
-        [req.user.id, req.params.id],
+        [ownerId, req.params.id],
       );
       await client.query("commit");
     } catch (err) {
@@ -785,7 +1035,7 @@ app.get(
          on r.user_id = i.user_id and r.source_invoice_id = i.id
        where i.user_id = $1
        order by i.created_at desc`,
-      [req.user.id],
+      [workspaceId(req)],
     );
     res.json({
       invoices: rows.map((row) => ({
@@ -801,10 +1051,12 @@ app.get(
 app.post(
   "/api/invoices",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const input = parse(InvoiceInput, req.body);
-    const row = await invoiceRow(req.user.id, input);
+    const ownerId = workspaceId(req);
+    const row = await invoiceRow(ownerId, input);
     try {
       await pool.query(
         `insert into invoices
@@ -813,7 +1065,7 @@ app.post(
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [
           input.id,
-          req.user.id,
+          ownerId,
           row.client_id,
           row.number,
           row.status,
@@ -836,11 +1088,13 @@ app.post(
 app.put(
   "/api/invoices/:id",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const input = parse(InvoiceInput, req.body);
     if (input.id !== req.params.id) throw error(400, "Invoice id mismatch.");
-    const row = await invoiceRow(req.user.id, input);
+    const ownerId = workspaceId(req);
+    const row = await invoiceRow(ownerId, input);
     let result;
     try {
       result = await pool.query(
@@ -850,7 +1104,7 @@ app.put(
          where id=$1 and user_id=$2`,
         [
           req.params.id,
-          req.user.id,
+          ownerId,
           row.client_id,
           row.number,
           row.status,
@@ -874,15 +1128,17 @@ app.put(
 app.delete(
   "/api/invoices/:id",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
+    const ownerId = workspaceId(req);
     await pool.query(
       "delete from recurring_invoices where user_id=$1 and source_invoice_id=$2",
-      [req.user.id, req.params.id],
+      [ownerId, req.params.id],
     );
     const { rowCount } = await pool.query("delete from invoices where id=$1 and user_id=$2", [
       req.params.id,
-      req.user.id,
+      ownerId,
     ]);
     if (!rowCount) throw error(404, "Invoice not found.");
     res.json({ ok: true });
@@ -892,15 +1148,17 @@ app.delete(
 app.post(
   "/api/invoices/:id/recurrence",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const input = parse(RecurrenceInput, req.body);
     if (input.startDate < isoDate(new Date())) {
       throw error(400, "Choose today or a future date.");
     }
+    const ownerId = workspaceId(req);
     const invoice = await pool.query("select 1 from invoices where id=$1 and user_id=$2", [
       req.params.id,
-      req.user.id,
+      ownerId,
     ]);
     if (!invoice.rowCount) throw error(404, "Invoice not found.");
 
@@ -914,7 +1172,7 @@ app.post(
          active = true,
          updated_at = now()
        returning frequency, next_run_date, active`,
-      [crypto.randomUUID(), req.user.id, req.params.id, input.frequency, input.startDate],
+      [crypto.randomUUID(), ownerId, req.params.id, input.frequency, input.startDate],
     );
     res.json({ recurrence: recurrenceFromRow(rows[0]) });
   }),
@@ -923,11 +1181,12 @@ app.post(
 app.delete(
   "/api/invoices/:id/recurrence",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     await pool.query(
       "delete from recurring_invoices where user_id=$1 and source_invoice_id=$2",
-      [req.user.id, req.params.id],
+      [workspaceId(req), req.params.id],
     );
     res.json({ ok: true });
   }),
@@ -940,11 +1199,13 @@ app.delete(
 app.post(
   "/api/invoices/:id/share",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
+    const ownerId = workspaceId(req);
     const { rows } = await pool.query(
       "select public_token from invoices where id=$1 and user_id=$2 limit 1",
-      [req.params.id, req.user.id],
+      [req.params.id, ownerId],
     );
     if (!rows[0]) throw error(404, "Invoice not found.");
 
@@ -955,7 +1216,7 @@ app.post(
         `update invoices
          set public_token=$3, public_share_created_at=now(), updated_at=now()
          where id=$1 and user_id=$2`,
-        [req.params.id, req.user.id, token],
+        [req.params.id, ownerId, token],
       );
     }
 
@@ -966,13 +1227,14 @@ app.post(
 app.delete(
   "/api/invoices/:id/share",
   requireAuth,
+  requireEditor,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
     const { rowCount } = await pool.query(
       `update invoices
        set public_token=null, public_share_created_at=null, updated_at=now()
        where id=$1 and user_id=$2`,
-      [req.params.id, req.user.id],
+      [req.params.id, workspaceId(req)],
     );
     if (!rowCount) throw error(404, "Invoice not found.");
     res.json({ ok: true });
@@ -1020,9 +1282,11 @@ app.get(
 app.post(
   "/api/invoices/:id/remind",
   requireAuth,
+  requireEditor,
   reminderLimiter,
   asyncRoute(async (req, res) => {
     assertSameOrigin(req);
+    const ownerId = workspaceId(req);
     const { rows } = await pool.query(
       `select i.id, i.data, i.public_token, i.reminder_count,
               c.email as client_email, c.name as client_name,
@@ -1032,7 +1296,7 @@ app.post(
        left join profiles p on p.user_id = i.user_id
        where i.id = $1 and i.user_id = $2
        limit 1`,
-      [req.params.id, req.user.id],
+      [req.params.id, ownerId],
     );
     if (!rows[0]) throw error(404, "Invoice not found.");
     const row = rows[0];
@@ -1045,7 +1309,7 @@ app.post(
         `update invoices
          set public_token=$3, public_share_created_at=now(), updated_at=now()
          where id=$1 and user_id=$2`,
-        [req.params.id, req.user.id, token],
+        [req.params.id, ownerId, token],
       );
     }
 
@@ -1069,7 +1333,7 @@ app.post(
        set last_reminded_at=now(), reminder_count=reminder_count + 1, updated_at=now()
        where id=$1 and user_id=$2
        returning last_reminded_at, reminder_count`,
-      [req.params.id, req.user.id],
+      [req.params.id, ownerId],
     );
 
     res.json({

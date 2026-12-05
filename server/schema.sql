@@ -133,3 +133,15 @@ create table if not exists recurring_invoices (
 
 create index if not exists recurring_invoices_due_idx
   on recurring_invoices(next_run_date) where active = true;
+
+create table if not exists workspace_members (
+  owner_id uuid not null references users(id) on delete cascade,
+  member_id uuid not null references users(id) on delete cascade,
+  role text not null check (role in ('editor', 'viewer')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (owner_id, member_id),
+  unique (member_id)
+);
+
+create index if not exists workspace_members_owner_idx on workspace_members(owner_id);

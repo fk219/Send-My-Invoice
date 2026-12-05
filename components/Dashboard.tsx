@@ -13,6 +13,7 @@ interface DashboardProps {
   onNewInvoice: () => void;
   onEditInvoice: (inv: Invoice) => void;
   onRecurrenceChanged?: () => void | Promise<void>;
+  canEdit?: boolean;
 }
 
 export default function Dashboard({
@@ -22,6 +23,7 @@ export default function Dashboard({
   onNewInvoice,
   onEditInvoice,
   onRecurrenceChanged,
+  canEdit = true,
 }: DashboardProps) {
   const currency = profile.currency || 'USD';
   const [recurrenceFor, setRecurrenceFor] = useState<Invoice | null>(null);
@@ -76,15 +78,23 @@ export default function Dashboard({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-display font-bold text-white tracking-wide">Dashboard</h1>
-          <p className="text-slate-400 font-light">Overview of your financial activity.</p>
+          <p className="text-slate-400 font-light">
+            {canEdit ? 'Overview of your financial activity.' : 'Read-only view of the workspace.'}
+          </p>
         </div>
-        <button
-          onClick={onNewInvoice}
-          className="flex items-center gap-2 bg-lime-400 hover:bg-lime-300 text-slate-950 px-6 py-3 rounded-xl font-medium transition-all shadow-[0_4px_20px_rgba(132,204,22,0.3)] hover:shadow-[0_6px_30px_rgba(132,204,22,0.5)] hover:scale-105 active:scale-95"
-        >
-          <Plus size={18} />
-          Create Invoice
-        </button>
+        {canEdit ? (
+          <button
+            onClick={onNewInvoice}
+            className="flex items-center gap-2 bg-lime-400 hover:bg-lime-300 text-slate-950 px-6 py-3 rounded-xl font-medium transition-all shadow-[0_4px_20px_rgba(132,204,22,0.3)] hover:shadow-[0_6px_30px_rgba(132,204,22,0.5)] hover:scale-105 active:scale-95"
+          >
+            <Plus size={18} />
+            Create Invoice
+          </button>
+        ) : (
+          <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400">
+            View only
+          </span>
+        )}
       </div>
 
       {/* Stats Grid */}
@@ -190,7 +200,7 @@ export default function Dashboard({
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2 text-xs">
-                        <ShareInvoiceButton invoice={inv} />
+                        {canEdit ? <ShareInvoiceButton invoice={inv} /> : null}
                         <a
                           href={invoiceEmailHref(inv, client, profile)}
                           className="text-slate-500 hover:text-lime-300 transition-colors"
@@ -198,22 +208,26 @@ export default function Dashboard({
                         >
                           Email
                         </a>
-                        {canRemind && (
+                        {canEdit && canRemind && (
                           <SendReminderButton invoice={inv} />
                         )}
-                        <button
-                          onClick={() => setRecurrenceFor(inv)}
-                          className="text-slate-500 hover:text-lime-300 transition-colors"
-                          title="Set up a recurring schedule for this invoice"
-                        >
-                          Repeat
-                        </button>
-                        <button
-                          onClick={() => onEditInvoice(inv)}
-                          className="text-slate-500 hover:text-white transition-colors p-2 hover:bg-white/5 rounded-lg opacity-0 group-hover:opacity-100"
-                        >
-                          Edit
-                        </button>
+                        {canEdit && (
+                          <>
+                            <button
+                              onClick={() => setRecurrenceFor(inv)}
+                              className="text-slate-500 hover:text-lime-300 transition-colors"
+                              title="Set up a recurring schedule for this invoice"
+                            >
+                              Repeat
+                            </button>
+                            <button
+                              onClick={() => onEditInvoice(inv)}
+                              className="text-slate-500 hover:text-white transition-colors p-2 hover:bg-white/5 rounded-lg opacity-0 group-hover:opacity-100"
+                            >
+                              Edit
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>

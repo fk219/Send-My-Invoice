@@ -9,9 +9,16 @@ interface ClientListProps {
   onCreate: (input: ClientInput) => Promise<Client>;
   onUpdate: (id: string, input: ClientInput) => Promise<Client>;
   onDelete: (id: string) => Promise<void>;
+  canEdit?: boolean;
 }
 
-export default function ClientList({ clients, onCreate, onUpdate, onDelete }: ClientListProps) {
+export default function ClientList({
+  clients,
+  onCreate,
+  onUpdate,
+  onDelete,
+  canEdit = true,
+}: ClientListProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [currentClient, setCurrentClient] = useState<Client>({ id: '', name: '', email: '', address: '' });
   const [busy, setBusy] = useState(false);
@@ -57,15 +64,19 @@ export default function ClientList({ clients, onCreate, onUpdate, onDelete }: Cl
       <div className="flex justify-between items-end mb-10">
         <div>
           <h1 className="text-3xl font-display font-bold text-white tracking-wide">Clients</h1>
-          <p className="text-slate-400 font-light">Manage your client database.</p>
+          <p className="text-slate-400 font-light">
+            {canEdit ? 'Manage your client database.' : 'Read-only client list for this workspace.'}
+          </p>
         </div>
-        <button
-          onClick={() => { setCurrentClient({ id: '', name: '', email: '', address: '' }); setError(null); setIsEditing(true); }}
-          className="flex items-center gap-2 bg-lime-400 hover:bg-lime-300 text-slate-950 px-6 py-3 rounded-xl font-medium transition-all shadow-[0_0_20px_rgba(132,204,22,0.3)] hover:shadow-[0_0_30px_rgba(132,204,22,0.5)] hover:scale-105 active:scale-95"
-        >
-          <Plus size={18} />
-          Add Client
-        </button>
+        {canEdit ? (
+          <button
+            onClick={() => { setCurrentClient({ id: '', name: '', email: '', address: '' }); setError(null); setIsEditing(true); }}
+            className="flex items-center gap-2 bg-lime-400 hover:bg-lime-300 text-slate-950 px-6 py-3 rounded-xl font-medium transition-all shadow-[0_0_20px_rgba(132,204,22,0.3)] hover:shadow-[0_0_30px_rgba(132,204,22,0.5)] hover:scale-105 active:scale-95"
+          >
+            <Plus size={18} />
+            Add Client
+          </button>
+        ) : null}
       </div>
 
       {error && !isEditing && (
@@ -119,7 +130,7 @@ export default function ClientList({ clients, onCreate, onUpdate, onDelete }: Cl
               <p className="text-sm text-slate-400 truncate mb-1">{client.email}</p>
               <p className="text-xs text-slate-600 truncate font-mono">{client.address}</p>
             </div>
-            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <div className={`flex gap-1 transition-opacity ${canEdit ? 'opacity-0 group-hover:opacity-100' : 'hidden'}`}>
               <button onClick={() => handleEdit(client)} className="p-2 text-slate-500 hover:text-lime-400 hover:bg-lime-400/10 rounded-lg transition-colors">
                 <Edit size={16} />
               </button>
