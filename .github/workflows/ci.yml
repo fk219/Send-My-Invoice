@@ -13,6 +13,23 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: clarity
+          POSTGRES_PASSWORD: clarity
+          POSTGRES_DB: clarity
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clarity -d clarity"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://clarity:clarity@127.0.0.1:5432/clarity
+      NODE_ENV: test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,7 +39,9 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
-      - name: Money rules
+      - name: Database schema
+        run: npm run db:init
+      - name: Money rules and tenant isolation
         run: npm test
       - name: Production build
         run: npm run build
