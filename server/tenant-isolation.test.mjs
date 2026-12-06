@@ -104,7 +104,7 @@ test(
 
       const strangerWrite = await stranger.call(base, `/api/invoices/${invoiceId}`, {
         method: "PUT",
-        body: { ...invoice, number: "INV-2026-9901" },
+        body: { ...invoice, clientId: "", number: "INV-2026-9901" },
       });
       assert.equal(strangerWrite.status, 404);
 
