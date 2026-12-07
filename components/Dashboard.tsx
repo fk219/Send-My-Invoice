@@ -8,6 +8,8 @@ import {
   ArrowUpRight,
   DollarSign,
   Clock,
+  CheckCircle2,
+  FileText,
   Repeat2,
   X,
   MailCheck,
@@ -83,12 +85,18 @@ export default function Dashboard({
     let overdue = 0;
     let pendingCount = 0;
     let overdueCount = 0;
+    let paidCount = 0;
+    let draftCount = 0;
 
     invoices.forEach(inv => {
       const summary = summarizeInvoice(inv);
       const status = effectiveStatus(inv);
 
-      if (status === 'paid') totalRevenue += summary.total;
+      if (status === 'paid') {
+        totalRevenue += summary.total;
+        paidCount += 1;
+      }
+      if (status === 'draft') draftCount += 1;
       if (status === 'sent' || status === 'partial') {
         outstanding += summary.balanceDue;
         pendingCount += 1;
@@ -101,7 +109,15 @@ export default function Dashboard({
       }
     });
 
-    return { totalRevenue, outstanding, overdue, pendingCount, overdueCount };
+    return {
+      totalRevenue,
+      outstanding,
+      overdue,
+      pendingCount,
+      overdueCount,
+      paidCount,
+      draftCount,
+    };
   }, [invoices]);
 
   const chartData = useMemo(() => {
@@ -121,103 +137,176 @@ export default function Dashboard({
 
   const getClient = (id: string) => clients.find(c => c.id === id);
   const getClientName = (id: string) => getClient(id)?.name ?? 'No client selected';
+  const firstName = (profile.name?.trim() || 'there').split(/\s+/)[0];
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const invoiceLabel = `${invoices.length} invoice${invoices.length === 1 ? '' : 's'}`;
 
   return (
-    <div className="p-8 max-w-7xl mx-auto space-y-8 pb-24">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="cls-page">
+      <header className="cls-page-head">
         <div>
-          <h1 className="text-3xl font-display font-bold text-white tracking-wide">Dashboard</h1>
-          <p className="text-slate-400 font-light">
-            {canEdit ? 'Overview of your financial activity.' : 'Read-only view of the workspace.'}
+          <h1 className="cls-greeting">{greeting}, {firstName}.</h1>
+          <p className="cls-context">
+            {invoiceLabel} · {stats.pendingCount} awaiting payment · {stats.overdueCount} overdue
           </p>
         </div>
-        {canEdit ? (
-          <button
-            onClick={onNewInvoice}
-            className="flex items-center gap-2 bg-lime-400 hover:bg-lime-300 text-slate-950 px-6 py-3 rounded-xl font-medium transition-all shadow-[0_4px_20px_rgba(132,204,22,0.3)] hover:shadow-[0_6px_30px_rgba(132,204,22,0.5)] hover:scale-105 active:scale-95"
-          >
-            <Plus size={18} />
-            Create Invoice
-          </button>
-        ) : (
-          <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400">
-            View only
+        <div className="cls-actions">
+          <span className="cls-chip">
+            <i aria-hidden="true" />
+            {canEdit ? 'Live workspace' : 'View only'}
           </span>
-        )}
-      </div>
+          {canEdit ? (
+            <button type="button" onClick={onNewInvoice} className="cls-primary">
+              <Plus size={16} />
+              Create invoice
+            </button>
+          ) : null}
+        </div>
+      </header>
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <StatCard
-          title="Total Revenue"
-          amount={formatMoney(stats.totalRevenue, currency)}
-          icon={<DollarSign className="text-lime-400" />}
-          color="lime"
-        />
-        <StatCard
-          title="Outstanding"
-          amount={formatMoney(stats.outstanding, currency)}
-          icon={<Clock className="text-amber-400" />}
-          trend={`${stats.pendingCount} invoice${stats.pendingCount === 1 ? '' : 's'} awaiting payment`}
-          color="amber"
-        />
-        <StatCard
-          title="Overdue"
-          amount={formatMoney(stats.overdue, currency)}
-          icon={<ArrowUpRight className="text-red-400" />}
-          trend={`${stats.overdueCount} overdue`}
-          isAlert
-          color="red"
-        />
-      </div>
+      <section className="cls-attention" aria-label="Attention">
+        <article className="cls-attention-tile">
+          <span className={`cls-attention-icon ${stats.overdue > 0 ? 'is-critical' : ''}`}>
+            <ArrowUpRight size={18} />
+          </span>
+          <div className="cls-attention-copy">
+            <p className="cls-attention-value">{formatMoney(stats.overdue, currency)}</p>
+            <p className="cls-attention-label">Overdue</p>
+            <p className="cls-attention-meta">
+              {stats.overdueCount} invoice{stats.overdueCount === 1 ? '' : 's'} past due
+            </p>
+          </div>
+        </article>
+        <article className="cls-attention-tile">
+          <span className={`cls-attention-icon ${stats.pendingCount > 0 ? 'is-warning' : ''}`}>
+            <Clock size={18} />
+          </span>
+          <div className="cls-attention-copy">
+            <p className="cls-attention-value">{stats.pendingCount}</p>
+            <p className="cls-attention-label">Awaiting payment</p>
+            <p className="cls-attention-meta">Sent and partial invoices</p>
+          </div>
+        </article>
+        <article className="cls-attention-tile">
+          <span className="cls-attention-icon">
+            <FileText size={18} />
+          </span>
+          <div className="cls-attention-copy">
+            <p className="cls-attention-value">{stats.draftCount}</p>
+            <p className="cls-attention-label">Drafts</p>
+            <p className="cls-attention-meta">Not sent yet</p>
+          </div>
+        </article>
+        <article className="cls-attention-tile">
+          <span className="cls-attention-icon is-good">
+            <CheckCircle2 size={18} />
+          </span>
+          <div className="cls-attention-copy">
+            <p className="cls-attention-value">{stats.paidCount}</p>
+            <p className="cls-attention-label">Paid invoices</p>
+            <p className="cls-attention-meta">Settled in full</p>
+          </div>
+        </article>
+      </section>
+
+      <section className="cls-kpis" aria-label="Key metrics">
+        <article className="cls-kpi">
+          <p className="cls-kpi-label"><DollarSign size={12} /> Total revenue</p>
+          <p className="cls-kpi-value">{formatMoney(stats.totalRevenue, currency)}</p>
+          <div className="cls-kpi-foot">
+            <span className="cls-delta is-good">Paid</span>
+            <span className="cls-kpi-note">Collected to date</span>
+          </div>
+        </article>
+        <article className="cls-kpi">
+          <p className="cls-kpi-label"><Clock size={12} /> Outstanding</p>
+          <p className="cls-kpi-value">{formatMoney(stats.outstanding, currency)}</p>
+          <div className="cls-kpi-foot">
+            <span className="cls-delta is-warning">Open</span>
+            <span className="cls-kpi-note">Awaiting payment</span>
+          </div>
+        </article>
+        <article className="cls-kpi">
+          <p className="cls-kpi-label"><ArrowUpRight size={12} /> Overdue</p>
+          <p className="cls-kpi-value">{formatMoney(stats.overdue, currency)}</p>
+          <div className="cls-kpi-foot">
+            <span className="cls-delta is-critical">Needs chase</span>
+            <span className="cls-kpi-note">{stats.overdueCount} past due</span>
+          </div>
+        </article>
+        <article className="cls-kpi">
+          <p className="cls-kpi-label"><FileText size={12} /> Invoices</p>
+          <p className="cls-kpi-value">{invoices.length}</p>
+          <div className="cls-kpi-foot">
+            <span className="cls-delta is-calm">All time</span>
+            <span className="cls-kpi-note">Every invoice drafted</span>
+          </div>
+        </article>
+        <article className="cls-kpi">
+          <p className="cls-kpi-label"><CheckCircle2 size={12} /> Paid</p>
+          <p className="cls-kpi-value">{stats.paidCount}</p>
+          <div className="cls-kpi-foot">
+            <span className="cls-delta is-good">Settled</span>
+            <span className="cls-kpi-note">Paid in full</span>
+          </div>
+        </article>
+      </section>
 
       {/* Chart Section */}
-      <div className="bg-slate-900/50 p-8 rounded-2xl border border-white/5 backdrop-blur-xl shadow-sm">
-        <h3 className="text-lg font-medium text-white mb-6 font-display tracking-wide">Revenue History</h3>
+      <div className="cls-card">
+        <div className="cls-card-head">
+          <div>
+            <h2>Revenue history</h2>
+            <p>Paid invoices across the last six months.</p>
+          </div>
+          <span className="cls-chip">6 months</span>
+        </div>
         <div className="h-72 w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chartData}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255,255,255,0.05)" />
-              <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} dy={10} />
-              <YAxis axisLine={false} tickLine={false} tick={{ fill: '#94a3b8', fontSize: 12 }} dx={-10} />
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--cls-line-soft)" />
+              <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: 'var(--cls-muted)', fontSize: 12 }} dy={10} />
+              <YAxis axisLine={false} tickLine={false} tick={{ fill: 'var(--cls-muted)', fontSize: 12 }} dx={-10} />
               <Tooltip
-                cursor={{ fill: 'rgba(255,255,255,0.05)' }}
+                cursor={{ fill: 'var(--cls-line-soft)' }}
                 contentStyle={{
-                  backgroundColor: '#0f172a',
+                  backgroundColor: 'var(--cls-card)',
                   borderRadius: '12px',
-                  border: '1px solid rgba(255,255,255,0.1)',
+                  border: '1px solid var(--cls-line)',
                   boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.5)',
-                  color: '#fff'
+                  color: 'var(--cls-ink)'
                 }}
-                itemStyle={{ color: '#a3e635' }}
+                itemStyle={{ color: 'var(--cls-accent)' }}
               />
-              <Bar dataKey="amount" fill="#a3e635" radius={[4, 4, 0, 0]} barSize={40} />
+              <Bar dataKey="amount" fill="var(--cls-accent-2)" radius={[4, 4, 0, 0]} barSize={40} />
             </BarChart>
           </ResponsiveContainer>
         </div>
       </div>
 
       {/* Recent Invoices List */}
-      <div className="bg-slate-900/50 rounded-2xl border border-white/5 backdrop-blur-xl overflow-hidden shadow-sm">
-        <div className="p-6 border-b border-white/5 flex justify-between items-center">
-          <h3 className="text-lg font-medium text-white font-display tracking-wide">Invoices</h3>
-          <span className="text-xs text-slate-500 uppercase tracking-wider">
-            {invoices.length} total
-          </span>
+      <div className="cls-card">
+        <div className="cls-card-head">
+          <div>
+            <h2>Invoices</h2>
+            <p>Every invoice, its status and the next action.</p>
+          </div>
+          <span className="cls-chip">{invoices.length} total</span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left">
-            <thead className="text-xs text-slate-500 uppercase bg-white/[0.02] border-b border-white/5">
+        <div className="cls-table-wrap">
+          <table className="cls-table">
+            <thead>
               <tr>
-                <th className="px-6 py-4 font-medium tracking-wider">Invoice</th>
-                <th className="px-6 py-4 font-medium tracking-wider">Client</th>
-                <th className="px-6 py-4 font-medium tracking-wider">Date</th>
-                <th className="px-6 py-4 font-medium tracking-wider">Amount</th>
-                <th className="px-6 py-4 font-medium tracking-wider">Status</th>
-                <th className="px-6 py-4 text-right font-medium tracking-wider">Action</th>
+                <th>Invoice</th>
+                <th>Client</th>
+                <th>Date</th>
+                <th>Amount</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'right' }}>Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody>
               {invoices.map((inv) => {
                 const total = summarizeInvoice(inv).total;
                 const status = effectiveStatus(inv);
@@ -870,18 +959,3 @@ function ReminderHistoryDialog({
     </div>
   );
 }
-
-const StatCard = ({ title, amount, icon, trend, isAlert, color = 'lime' }: any) => (
-  <div className="bg-slate-900/50 p-6 rounded-2xl border border-white/5 backdrop-blur-xl flex flex-col justify-between h-36 group hover:border-white/10 transition-all hover:-translate-y-1 shadow-sm hover:shadow-md">
-    <div className="flex justify-between items-start">
-      <span className="text-slate-400 font-medium text-xs uppercase tracking-wider">{title}</span>
-      <div className={`p-2.5 rounded-xl bg-white/5 text-${color}-400 group-hover:bg-${color}-400/20 transition-colors`}>
-        {icon}
-      </div>
-    </div>
-    <div>
-      <h4 className="text-3xl font-display font-medium text-white tracking-tight">{amount}</h4>
-      {trend && <p className="text-xs text-slate-500 mt-2 font-light">{trend}</p>}
-    </div>
-  </div>
-);
