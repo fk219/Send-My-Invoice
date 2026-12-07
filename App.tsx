@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { sileo } from 'sileo';
 import { AppShell } from './components/AppShell';
+import { BootSkeleton } from './components/BootSkeleton';
 import Dashboard from './components/Dashboard';
 import InvoiceEditor from './components/InvoiceEditor';
 import ClientList from './components/ClientList';
@@ -300,8 +302,16 @@ export default function App() {
       );
       localStorage.removeItem('clarity_invoice_draft');
       setCurrentView('dashboard');
+      sileo.success({
+        title: exists ? 'Invoice updated' : 'Invoice created',
+        description: result.invoice.number
+          ? `Invoice ${result.invoice.number} is ready to send.`
+          : 'Your invoice is ready to send.',
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the invoice.');
+      const message = err instanceof Error ? err.message : 'Could not save the invoice.';
+      setError(message);
+      sileo.error({ title: 'Could not save invoice', description: message });
     } finally {
       savingInvoice.current = false;
     }
@@ -310,6 +320,7 @@ export default function App() {
   const handleAddClient = async (input: Pick<Client, 'name' | 'email' | 'address'>) => {
     const result = await api.createClient(input);
     setClients((prev) => [...prev, result.client]);
+    sileo.success({ title: 'Client added', description: result.client.name });
     return result.client;
   };
 
@@ -319,12 +330,14 @@ export default function App() {
   ) => {
     const result = await api.updateClient(id, input);
     setClients((prev) => prev.map((client) => (client.id === id ? result.client : client)));
+    sileo.success({ title: 'Client updated', description: result.client.name });
     return result.client;
   };
 
   const handleDeleteClient = async (id: string) => {
     await api.deleteClient(id);
     setClients((prev) => prev.filter((client) => client.id !== id));
+    sileo.success({ title: 'Client removed' });
   };
 
   const renderContent = () => {
@@ -451,14 +464,7 @@ export default function App() {
   }
 
   if (booting) {
-    return (
-      <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">
-        <div className="flex items-center gap-3 text-sm">
-          <div className="w-4 h-4 border-2 border-lime-400 border-t-transparent rounded-full animate-spin" />
-          Loading your workspace…
-        </div>
-      </div>
-    );
+    return <BootSkeleton />;
   }
 
   if (!user) {

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, Lock, Mail, User } from 'lucide-react';
+import { sileo } from 'sileo';
 import { api, type AuthUser } from '../services/api';
 
 type Mode = 'login' | 'signup' | 'forgot';
@@ -37,7 +38,9 @@ export default function AuthScreen({
     try {
       if (mode === 'forgot') {
         const result = await api.forgotPassword({ email });
-        setNotice(result.message || 'If that email has an account, a reset link is on its way.');
+        const message = result.message || 'If that email has an account, a reset link is on its way.';
+        setNotice(message);
+        sileo.success({ title: 'Reset link sent', description: message });
         return;
       }
       const result =
@@ -45,8 +48,14 @@ export default function AuthScreen({
           ? await api.signup({ name, email, password })
           : await api.login({ email, password });
       onAuthenticated(result.user);
+      sileo.success({
+        title: mode === 'signup' ? 'Workspace created' : 'Welcome back',
+        description: mode === 'signup' ? 'Your invoice workspace is ready.' : 'You are signed in.',
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not sign in.');
+      const message = err instanceof Error ? err.message : 'Could not sign in.';
+      setError(message);
+      sileo.error({ title: 'Could not sign in', description: message });
     } finally {
       setBusy(false);
     }
