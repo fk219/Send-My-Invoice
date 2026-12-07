@@ -921,6 +921,14 @@ html[data-theme="dark"] .cls-menu-meta .cls-role {
   font-variant-numeric: tabular-nums;
 }
 
+@media (min-width: 1024px) {
+  .cls-shell .cls-backdrop,
+  .cls-shell .cls-close,
+  .cls-shell .cls-menu {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cls-shell *,
   .cls-shell *::before,
