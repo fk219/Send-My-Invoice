@@ -71,7 +71,7 @@ export default function AuthScreen({
 
   return (
     <div className="min-h-[100dvh] bg-slate-950 text-white lg:grid lg:grid-cols-[1.04fr_1fr]">
-      <aside className="relative hidden overflow-hidden bg-[#050b16] lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-16">
+      <aside className="auth-cover relative hidden overflow-hidden bg-[#050b16] lg:flex lg:flex-col lg:justify-between lg:p-12 xl:p-16">
         <div
           aria-hidden
           className="pointer-events-none absolute -right-40 -top-40 h-[620px] w-[620px] rounded-full bg-[radial-gradient(circle_at_center,rgba(163,230,53,0.42),rgba(132,204,22,0.12)_45%,transparent_72%)] blur-2xl"
