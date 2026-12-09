@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import InvoiceSpecimen from './InvoiceSpecimen';
 import './landing.css';
@@ -53,6 +54,25 @@ const terms = [
 ];
 
 export default function LandingPage({ onSignIn, onStart }: LandingPageProps) {
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+
+  useEffect(() => {
+    const current = document.documentElement.dataset.theme;
+    setTheme(current === 'dark' ? 'dark' : 'light');
+  }, []);
+
+  function toggleTheme() {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    document.documentElement.style.colorScheme = next;
+    try {
+      localStorage.setItem('clarity.theme', next);
+    } catch {
+      /* storage can be blocked */
+    }
+    setTheme(next);
+  }
+
   return (
     <div className="clarity-site">
       <a className="clarity-skip" href="#clarity-main">
@@ -76,6 +96,14 @@ export default function LandingPage({ onSignIn, onStart }: LandingPageProps) {
         </nav>
 
         <div className="clarity-nav-actions">
+          <button
+            type="button"
+            className="clarity-link clarity-theme-toggle"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          >
+            {theme === 'dark' ? 'Light' : 'Dark'}
+          </button>
           <button type="button" className="clarity-link" onClick={onSignIn}>
             Sign in
           </button>

@@ -1163,3 +1163,51 @@
     border-top: 1px solid var(--cs-rule);
   }
 }
+
+/* Dark theme for the marketing site. */
+html[data-theme="dark"] .clarity-site {
+  --cs-paper: #14130f;
+  --cs-paper-2: #1b1916;
+  --cs-card: #1b1916;
+  --cs-ink: #f2ede3;
+  --cs-cobalt: #8fa4ff;
+  --cs-stamp: #ff7a5c;
+  --cs-rule: #2e2a23;
+  --cs-muted: #a89f90;
+}
+
+html[data-theme="dark"] .clarity-site .clarity-button {
+  background: #8fa4ff;
+  color: #14130f;
+}
+
+html[data-theme="dark"] .clarity-site .clarity-button:hover {
+  background: #f2ede3;
+}
+
+html[data-theme="dark"] .clarity-site .clarity-cta {
+  background: #f2ede3;
+  color: #14130f;
+}
+
+html[data-theme="dark"] .clarity-site .clarity-cta h2 {
+  color: #14130f;
+}
+
+html[data-theme="dark"] .clarity-site .clarity-cta .clarity-button {
+  background: #e4472b;
+  color: #fff;
+}
+
+.clarity-theme-toggle {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cs-muted);
+}
+
+.clarity-theme-toggle:hover {
+  color: var(--cs-ink);
+  border-color: var(--cs-ink);
+}
