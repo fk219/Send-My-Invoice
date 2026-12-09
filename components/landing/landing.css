@@ -976,3 +976,190 @@
     padding-right: 20px;
   }
 }
+
+/* ==========================================================================
+   Magazine-feature direction — 2026
+   Condensed cover type, caption rail, ruled ledger, cobalt + vermilion.
+   ========================================================================== */
+
+.clarity-site {
+  --cs-paper: #f2ede3;
+  --cs-paper-2: #e9e2d3;
+  --cs-card: #fbf8f1;
+  --cs-ink: #1c1a17;
+  --cs-cobalt: #1f3bff;
+  --cs-stamp: #e4472b;
+  --cs-rule: #cdbfaa;
+  --cs-muted: #6b6459;
+}
+
+.clarity-site h1,
+.clarity-site h2,
+.clarity-site h3 {
+  font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: -0.005em;
+}
+
+.clarity-nav {
+  border-bottom: 2px solid var(--cs-ink);
+}
+
+.clarity-brand {
+  font-family: "Barlow Condensed", sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.clarity-nav-links a {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.clarity-button {
+  border-radius: 2px;
+  background: var(--cs-cobalt);
+  color: #fff;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.clarity-button:hover {
+  background: var(--cs-ink);
+}
+
+.clarity-button-light {
+  background: transparent;
+  color: var(--cs-ink);
+  border: 1px solid var(--cs-ink);
+}
+
+.clarity-hero {
+  border-bottom: 1px solid var(--cs-ink);
+}
+
+.clarity-hero-grid {
+  align-items: end;
+  gap: clamp(28px, 4vw, 56px);
+}
+
+.clarity-hero h1 {
+  font-size: clamp(4.4rem, 10.5vw, 9.4rem);
+  line-height: 0.84;
+  letter-spacing: -0.01em;
+}
+
+.clarity-hero h1 em {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-style: italic;
+  text-transform: none;
+  color: var(--cs-stamp);
+  letter-spacing: -0.02em;
+}
+
+.clarity-eyebrow,
+.clarity-fine,
+.clarity-hero-foot,
+.clarity-line-index,
+.clarity-term-index,
+.clarity-plan-side,
+.clarity-footer {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.clarity-lede {
+  max-width: 40ch;
+  font-size: 17px;
+  line-height: 1.65;
+  color: var(--cs-muted);
+}
+
+.clarity-hero-meta {
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--cs-muted);
+}
+
+.clarity-hero-foot {
+  border-top: 1px solid var(--cs-rule);
+}
+
+.clarity-statement,
+.clarity-terms,
+.clarity-ledger,
+.clarity-plan,
+.clarity-cta {
+  border-top: 1px solid var(--cs-ink);
+}
+
+.clarity-section-head h2 {
+  font-size: clamp(3rem, 6vw, 5.6rem);
+  line-height: 0.88;
+}
+
+.clarity-lines,
+.clarity-line {
+  border-color: var(--cs-rule);
+}
+
+.clarity-line {
+  border-radius: 0;
+}
+
+.clarity-line-value {
+  font-family: "IBM Plex Mono", monospace;
+  color: var(--cs-stamp);
+}
+
+.clarity-terms-head h2,
+.clarity-statement h2 {
+  font-size: clamp(2.4rem, 4.6vw, 4.2rem);
+  line-height: 0.92;
+}
+
+.clarity-plan {
+  border: 1px solid var(--cs-ink);
+  border-radius: 0;
+  background: var(--cs-card);
+}
+
+.clarity-plan-side {
+  border-left: 1px solid var(--cs-rule);
+}
+
+.clarity-cta {
+  background: var(--cs-ink);
+  color: var(--cs-paper);
+}
+
+.clarity-cta h2 {
+  color: var(--cs-paper);
+  font-size: clamp(3.4rem, 8vw, 7rem);
+  line-height: 0.86;
+}
+
+.clarity-cta .clarity-button {
+  background: var(--cs-stamp);
+}
+
+.clarity-footer {
+  border-top: 1px solid var(--cs-ink);
+}
+
+@media (max-width: 900px) {
+  .clarity-hero h1 {
+    font-size: clamp(3.4rem, 14vw, 5.2rem);
+  }
+
+  .clarity-plan-side {
+    border-left: 0;
+    border-top: 1px solid var(--cs-rule);
+  }
+}
